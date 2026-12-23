@@ -171,6 +171,24 @@ describe("returns", () => {
     expect(done.returns[0].refund).toBe(58_500);
     expect(done.payment.refunded).toBe(58_500);
   });
+  it("are decided by support when the seller refuses", async () => {
+    for (const [outcome, status] of [["seller_fault", "approved"], ["customer_fault", "rejected"]] as const) {
+      w.advance(601);
+      const o = await place();
+      await ship(shop, o.id);
+      const { items } = await buyer.ok("GET", `/orders/${o.invoiceId}`);
+      const evidence = await buyer.upload("evidence");
+      await buyer.ok("POST", `/orders/${o.invoiceId}/returns`, { orderItemId: items[0].id, quantity: 1, reasonCode: "defective", details: "The board does not power on at all.", evidenceAssetId: evidence.id });
+      const ret = (await shop.client.ok("GET", `/seller/orders/${o.id}`)).returns[0];
+      await shop.client.ok("POST", `/seller/orders/${o.id}/returns/${ret.id}`, { status: "rejected", note: "It worked when it was packed." });
+      const ticket = await buyer.ok("POST", "/support/tickets", { category: "return_dispute", subject: "Return refused", message: "The seller refused although the board is dead.", invoiceId: o.invoiceId, returnId: ret.id });
+      expect((await admin.raw("GET", `/api/admin/orders/${o.id}/files/return/${ret.id}`)).status).toBe(200);
+      expect((await buyer.get(`/admin/orders/${o.id}/files/return/${ret.id}`)).status).toBe(403);
+      expectCode(await admin.patch(`/admin/support/${ticket.id}`, { status: "resolved", resolution: "Checked the photos." }), 400, "OUTCOME_REQUIRED");
+      await admin.ok("PATCH", `/admin/support/${ticket.id}`, { status: "resolved", outcome, resolution: "Checked the photos." });
+      expect((await buyer.ok("GET", `/orders/${o.invoiceId}`)).returns[0].status).toBe(status);
+    }
+  });
   it("close after the return window", async () => {
     const o = await place();
     await ship(shop, o.id);

@@ -4,11 +4,11 @@ import type { AppEnv, Ctx } from "../../env";
 import { newId } from "../../lib/crypto";
 import { likeTerm, paged, readPage } from "../../lib/db";
 import { badRequest, notFound } from "../../lib/errors";
-import { assertOwnAssets, mediaUrl } from "../../lib/media";
+import { assertOwnAssets, mediaUrl, servePrivateAsset } from "../../lib/media";
 import { auditStmt, notifyStmt } from "../../lib/notify";
 import { requirePermission } from "../../lib/session";
 import { dateMs, id, optionalText, readBody, text, z } from "../../lib/validate";
-import { cancelOrder, orderCore, orderView } from "../../services/orders";
+import { cancelOrder, eventStatement, orderCore, orderView } from "../../services/orders";
 import { recomputeStore } from "../../services/ranking";
 import { loadTicket, tellTicketOwner, TICKET_LIST, ticketMessages, ticketView } from "../interaction";
 
@@ -38,6 +38,15 @@ operations.get("/orders", async (c) => {
 operations.get("/orders/:id", async (c) => {
   requirePermission(c, "orders.view");
   return c.json(await orderView(c.var.db, c.req.param("id"), "admin"));
+});
+/** Staff need the files of both sides to judge a dispute. Each one that is opened is logged. */
+operations.get("/orders/:id/files/:kind/:fileId", async (c) => {
+  requirePermission(c, "orders.view");
+  const proof = c.req.param("kind") === "proof";
+  const row = await c.var.db.one<{ asset_id: string | null }>(proof ? "SELECT d.asset_id FROM delivery_proofs d JOIN shipments sh ON sh.id = d.shipment_id WHERE d.id = ? AND sh.order_id = ?" : "SELECT evidence_asset_id asset_id FROM return_requests WHERE id = ? AND order_id = ?", c.req.param("fileId"), c.req.param("id"));
+  if (!row?.asset_id) throw notFound("File");
+  await c.var.db.batch([auditStmt(c, "order.file_viewed", "order", c.req.param("id"), proof ? "Opened proof of delivery" : "Opened return evidence")]);
+  return servePrivateAsset(c, row.asset_id);
 });
 operations.post("/orders/:id/cancel", async (c) => {
   requirePermission(c, "orders.manage");
@@ -131,8 +140,18 @@ operations.patch("/support/:id", async (c) => {
   const closing = body.status === "resolved" || body.status === "closed";
   if (body.status === "resolved" && !body.resolution && !t.resolution) throw badRequest("Write the resolution before closing the request.");
   if (body.assignedTo && !(await c.var.db.one("SELECT 1 FROM admin_members WHERE user_id = ?", body.assignedTo))) throw badRequest("Choose a member of the support team.");
+  // Closing a return dispute decides the return, so it cannot stay escalated.
+  const returnId = closing && t.return_id ? (t.return_id as string) : null;
+  const outcome = body.outcome ?? t.outcome;
+  if (returnId && outcome === "none") throw badRequest("Choose the outcome of the return dispute before closing the request.", "OUTCOME_REQUIRED");
+  const decided = outcome === "seller_fault" ? "approved" : "rejected";
   const now = Date.now();
   await c.var.db.batch([
+    ...(returnId && t.order_id ? [
+      eventStatement(c.var.db, t.order_id, "admin", c.var.user!.id, `Return dispute decided: ${decided === "approved" ? "return accepted" : "return refused"}`, null, null, body.resolution),
+      ...(t.owner_id ? [notifyStmt(c.var.db, t.owner_id as string, "seller", { kind: "return", title: `Return dispute decided: ${decided === "approved" ? "accept the return" : "no return needed"}`, body: body.resolution, link: `/seller/orders/${t.order_id}` })] : []),
+      c.var.db.stmt("UPDATE return_requests SET status = ?, updated_at = ? WHERE id = ? AND status = 'escalated'", decided, now, returnId),
+    ] : []),
     c.var.db.stmt("UPDATE support_tickets SET status = COALESCE(?, status), priority = COALESCE(?, priority), assigned_to = CASE WHEN ? THEN ? ELSE assigned_to END, outcome = COALESCE(?, outcome), resolution = CASE WHEN ? = '' THEN resolution ELSE ? END, resolved_at = CASE WHEN ? THEN ? ELSE resolved_at END, updated_at = ? WHERE id = ?",
       body.status ?? null, body.priority ?? null, body.assignedTo !== undefined, body.assignedTo ?? null, body.outcome ?? null, body.resolution, body.resolution, closing, now, now, t.id),
     ...(body.resolution && closing ? [c.var.db.stmt("INSERT INTO support_messages (id, ticket_id, author_id, author_role, body, created_at) VALUES (?,?,?,?,?,?)", newId("smg"), t.id, c.var.user!.id, "admin", `Resolution: ${body.resolution}`, now)] : []),
