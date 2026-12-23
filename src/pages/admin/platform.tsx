@@ -375,7 +375,7 @@ export function SetupStatus() {
       <PageHead title="Setup status" action={<Button onClick={() => void data.reload()}>Check again</Button>} />
       <Load of={data}>{(d) => (
         <div className="space-y-6">
-          {d.config.some((c) => c.required && c.state !== "ready") && <Note tone="danger" title="The site is not fully configured">Add the missing values in Cloudflare Pages under Settings, Variables and Secrets. Then deploy again.</Note>}
+          {d.config.some((c) => c.required && c.state !== "ready") && <Note tone="danger" title="The site is not fully configured">Add the missing values as secrets in Cloudflare Pages, under Settings, Variables and Secrets. Then deploy again.</Note>}
           <Panel title="Services"><ul className="divide-y">{d.services.map((s) => <li key={s.name} className="flex gap-3 py-2.5 first:pt-0 last:pb-0"><Mark ok={s.ok} /><div><p className="font-medium">{s.name}</p><p className="text-sm text-muted">{s.detail}</p></div></li>)}</ul></Panel>
           <Panel title="Before you open the shop"><ul className="divide-y">{d.checklist.map((s) => <li key={s.label} className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0"><Mark ok={s.done} /><span className="flex-1">{s.label}</span>{!s.done && <LinkButton size="sm" to={s.link}>Open</LinkButton>}</li>)}</ul></Panel>
           <Panel title="Configuration"><ConfigList items={d.config} /></Panel>
