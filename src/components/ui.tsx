@@ -56,9 +56,10 @@ export function useAction(): [boolean, (work: () => Promise<unknown>, done?: str
 
 // ------------------------------------------------------------------- fields
 
-interface FieldProps { label: ReactNode; hint?: ReactNode; error?: string; optional?: boolean; className?: string; children: (ids: { id: string; "aria-describedby"?: string; "aria-invalid"?: boolean }) => ReactNode }
-export function Field({ label, hint, error, optional, className, children }: FieldProps) {
-  const id = useId();
+interface FieldProps { fieldId?: string; label: ReactNode; hint?: ReactNode; error?: string; optional?: boolean; className?: string; children: (ids: { id: string; "aria-describedby"?: string; "aria-invalid"?: boolean }) => ReactNode }
+export function Field({ fieldId, label, hint, error, optional, className, children }: FieldProps) {
+  const own = useId();
+  const id = fieldId ?? own;
   const note = error || hint ? `${id}-note` : undefined;
   return (
     <div className={cx("min-w-0", className)}>
@@ -71,7 +72,7 @@ export function Field({ label, hint, error, optional, className, children }: Fie
 type Extra = { label: ReactNode; hint?: ReactNode; error?: string; optional?: boolean; wrap?: string };
 export function Input({ label, hint, error, optional, wrap, className, prefix, suffix, ...rest }: Omit<InputHTMLAttributes<HTMLInputElement>, "prefix"> & Extra & { prefix?: string; suffix?: string }) {
   return (
-    <Field label={label} hint={hint} error={error} optional={optional} className={wrap}>
+    <Field fieldId={rest.id} label={label} hint={hint} error={error} optional={optional} className={wrap}>
       {(ids) => prefix || suffix ? (
         <span className="relative block">
           {prefix && <span className="pointer-events-none absolute inset-y-0 left-3 grid place-items-center text-muted">{prefix}</span>}
@@ -83,13 +84,13 @@ export function Input({ label, hint, error, optional, wrap, className, prefix, s
   );
 }
 export function Textarea({ label, hint, error, optional, wrap, className, rows = 4, ...rest }: TextareaHTMLAttributes<HTMLTextAreaElement> & Extra) {
-  return <Field label={label} hint={hint} error={error} optional={optional} className={wrap}>{(ids) => <textarea rows={rows} className={cx("ctl block py-2", className)} {...ids} {...rest} />}</Field>;
+  return <Field fieldId={rest.id} label={label} hint={hint} error={error} optional={optional} className={wrap}>{(ids) => <textarea rows={rows} className={cx("ctl block py-2", className)} {...ids} {...rest} />}</Field>;
 }
 export type Options = Record<string, string> | { value: string; label: string }[];
 const optionList = (options: Options) => (Array.isArray(options) ? options : Object.entries(options).map(([value, label]) => ({ value, label })));
 export function Select({ label, hint, error, optional, wrap, className, options, placeholder, ...rest }: SelectHTMLAttributes<HTMLSelectElement> & Extra & { options: Options; placeholder?: string }) {
   return (
-    <Field label={label} hint={hint} error={error} optional={optional} className={wrap}>
+    <Field fieldId={rest.id} label={label} hint={hint} error={error} optional={optional} className={wrap}>
       {(ids) => <select className={cx("ctl h-10 pr-8", className)} {...ids} {...rest}>{placeholder !== undefined && <option value="">{placeholder}</option>}{optionList(options).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select>}
     </Field>
   );
@@ -325,12 +326,16 @@ export function Tabs({ items, value, onChange, label }: { items: { value: string
     </div>
   );
 }
+/** Filters a list while typing. The text lives in the address, so the back button and links keep it. */
 export function SearchBox({ placeholder, name = "q" }: { placeholder: string; name?: string }) {
   const { get, set } = useFilters();
-  const [value, setValue] = useState(get(name));
   const current = get(name);
-  useEffect(() => { setValue(current); }, [current]);
-  return <form role="search" className="min-w-0 flex-1 basis-56" onSubmit={(e) => { e.preventDefault(); set({ [name]: value.trim() }); }}><input type="search" aria-label={placeholder} placeholder={placeholder} value={value} onChange={(e) => { setValue(e.target.value); if (!e.target.value) set({ [name]: null }); }} className="ctl h-10 max-w-sm" /></form>;
+  const [value, setValue] = useState(current);
+  const applied = useRef(current);
+  const apply = useCallback((v: string) => { if (v !== applied.current) { applied.current = v; set({ [name]: v }, true); } }, [name, set]);
+  useEffect(() => { if (current !== applied.current) { applied.current = current; setValue(current); } }, [current]);
+  useEffect(() => { const t = setTimeout(() => apply(value.trim()), 350); return () => clearTimeout(t); }, [value, apply]);
+  return <form role="search" className="min-w-0 flex-1 basis-56" onSubmit={(e) => { e.preventDefault(); apply(value.trim()); }}><input type="search" aria-label={placeholder} placeholder={placeholder} value={value} onChange={(e) => setValue(e.target.value)} className="ctl h-10 max-w-sm" /></form>;
 }
 
 export interface Column<T> { head: string; cell: (row: T) => ReactNode; right?: boolean; className?: string; /** Leaves the value out of the phone layout. */ wide?: boolean }

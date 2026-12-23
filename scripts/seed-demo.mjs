@@ -244,7 +244,7 @@ try {
     yield* advance(o, "delivered");
     yield 20 * 3_600_000;
     const view = await rafi.client.get(`/orders/${o.invoiceId}`);
-    await rafi.client.post(`/orders/${o.invoiceId}/returns`, { orderItemId: view.items[0].id, quantity: 1, reasonCode: "defective", details: "Channel 3 clicks but does not switch. I tested it with two different boards." });
+    await rafi.client.post(`/orders/${o.invoiceId}/returns`, { orderItemId: view.items.find((x) => JSON.stringify(x).includes("4-channel")).id, quantity: 1, reasonCode: "defective", details: "Channel 3 clicks but does not switch. I tested it with two different boards." });
   })());
   at(0.9, open(ayesha, [[esp, 0, 2], [oled, 0, 1]], "bkash", "in_transit", "MAKER10"));
   at(0.6, open(sabbir, [[nuc, 0, 1]], "nagad", "packed"));
@@ -261,7 +261,7 @@ try {
   await sabbir.client.post("/conversations", { storeId: shops[2].id, productId: nuc.id, body: "Can you install Proxmox before you send it? I will pay for the time." });
   await lamia.client.post("/support/tickets", { category: "payment", subject: "bKash payment sent twice", message: "The app showed an error, so I sent the money again. Both transfers went through. How do I get one back?" });
   await mitu.client.post("/reports", { targetType: "product", targetId: find("NEMA 17").id, reason: "misleading", details: "The torque is higher than the data sheet says." });
-  for (const q of ["soil moisture probe", "soil moisture probe", "lora gateway"]) await visitors[0].get(`/products?q=${encodeURIComponent(q)}`);
+  for (const q of ["soil moisture probe", "soil moisture probe", "lora gateway"]) await visitors[0].get(`/products?q=${encodeURIComponent(q)}&track=1`);
   const applicant = await signUp("applicant@demo.test", "Farhana Yasmin");
   await apply(applicant, { ...SELLERS[1], email: "applicant@demo.test", owner: "Farhana Yasmin", nid: "1995123450009", store: "Solar Corner", type: "individual", category: "cat_solar_power", district: "Khulna", area: "Khalishpur", phone: "01311000109", description: "Small solar panels, charge controllers and batteries for field projects." });
 

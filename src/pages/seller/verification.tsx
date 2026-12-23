@@ -42,7 +42,7 @@ function StoreInfo({ a, next }: { a: App; next: Done }) {
   const s = a.store!;
   const categories = useApi<Category[]>("/categories");
   const [logo, setLogo] = useState(s.logoAssetId && s.logo ? { id: s.logoAssetId, url: s.logo } : null);
-  const form = useForm({ name: s.name, description: s.description, businessType: s.businessType, primaryCategoryId: s.primaryCategoryId ?? "", businessAddress: s.businessAddress, district: s.district, area: s.area, businessPhone: s.businessPhone, businessEmail: s.businessEmail });
+  const form = useForm({ name: s.name, description: s.description, businessType: s.businessType, primaryCategoryId: s.primaryCategoryId ?? "", businessAddress: s.businessAddress, district: s.district, area: s.area, businessPhone: s.businessPhone || blank(a.personal.contactPhone), businessEmail: s.businessEmail });
   return (
     <form className="space-y-4" onSubmit={form.submit(async (v) => { await api.put("/seller/application/store", { ...v, logoAssetId: logo?.id }); await next(); })}>
       <FormError message={form.message} />

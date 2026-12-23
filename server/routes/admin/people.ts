@@ -129,7 +129,7 @@ people.post("/stores/:id/status", async (c) => {
 people.post("/stores/:id/violations", async (c) => {
   const admin = requirePermission(c, "sellers.manage");
   const storeId = c.req.param("id");
-  const body = await readBody(c, z.object({ kind: text("Violation", 3, 80), points: z.number().int().min(1).max(20), note: text("Details", 5, 500) }));
+  const body = await readBody(c, z.object({ kind: text("What was broken", 3, 80), points: z.number().int().min(1).max(20), note: text("Details", 5, 500) }));
   const store = await c.var.db.one<{ owner_id: string }>("SELECT owner_id FROM seller_stores WHERE id = ?", storeId);
   if (!store) throw notFound("Store");
   await c.var.db.batch([
