@@ -1,0 +1,206 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { buy, expectCode, fillApplication, listProduct, openShop, png, signUp, superAdmin, World, type Client, type Shop } from "./harness";
+
+let w: World;
+let admin: Client;
+let shop: Shop;
+let rival: Shop;
+beforeAll(async () => {
+  w = await World.create();
+  admin = await superAdmin(w);
+  shop = await openShop(w, admin, "Volt House");
+  rival = await openShop(w, admin, "Circuit Bazaar");
+});
+afterAll(() => w.close());
+
+describe("seller application", () => {
+  let applicant: Client;
+  let storeId: string;
+  it("saves each step, resumes and refuses to submit half-finished", async () => {
+    applicant = await signUp(w, "applicant@shop.test");
+    await applicant.ok("POST", "/seller/application", {});
+    storeId = (await applicant.refresh()).user.store.id;
+    expectCode(await applicant.post("/seller/application/submit", { consent: true, accurate: true }), 400, "APPLICATION_INCOMPLETE");
+    await fillApplication(w, applicant, "Pi Corner", "5512345678");
+    const saved = await applicant.ok("GET", "/seller/application");
+    expect(saved.personal.legalName).toBe("Rahim Uddin");
+    expect(saved.identity.nidLast4).toBe("5678");
+    expect(JSON.stringify(saved)).not.toContain("5512345678");
+    expect((await applicant.post("/seller/application/submit", { accurate: true })).status).toBe(422);
+  });
+
+  it("keeps an unapproved store from selling, and out of public view", async () => {
+    await applicant.ok("POST", "/seller/application/submit", { consent: true, accurate: true });
+    expectCode(await applicant.put("/seller/application/identity", { nidNumber: "5512345679" }), 409, "APPLICATION_LOCKED");
+    expectCode(await applicant.post("/seller/products", {}), 403, "STORE_NOT_APPROVED");
+    expectCode(await applicant.post("/seller/shipping", {}), 403, "STORE_NOT_APPROVED");
+    expect((await w.visitor().get("/stores/pi-corner")).status).toBe(404);
+  });
+
+  it("walks through review, more information, resubmission and approval with a full history", async () => {
+    await admin.ok("POST", `/admin/verification/${storeId}/decision`, { decision: "start_review" });
+    expect((await admin.post(`/admin/verification/${storeId}/decision`, { decision: "request_info", note: "" })).status).toBe(400);
+    await admin.ok("POST", `/admin/verification/${storeId}/decision`, { decision: "request_info", note: "The back of the NID is not readable." });
+    await applicant.ok("PUT", "/seller/application/identity", { nidNumber: "5512345678" });
+    await applicant.ok("POST", "/seller/application/submit", { consent: true, accurate: true });
+    await admin.ok("POST", `/admin/verification/${storeId}/decision`, { decision: "approve" });
+    const { events, status } = await admin.ok("GET", `/admin/verification/${storeId}`);
+    expect(status).toBe("approved");
+    expect(events.map((e: { event: string }) => e.event)).toEqual(expect.arrayContaining(["Application started", "Application submitted", "Review started", "More information requested", "Store approved"]));
+    expect((await w.visitor().get("/stores/pi-corner")).status).toBe(200);
+    expectCode(await admin.post(`/admin/verification/${storeId}/decision`, { decision: "reject", note: "Changed my mind later" }), 409, "STALE_STATUS");
+    // The same login keeps its buyer features.
+    expect((await applicant.get("/account/orders")).status).toBe(200);
+  });
+
+  it("flags one NID used by two applications", async () => {
+    const twin = await signUp(w, "twin@shop.test");
+    await fillApplication(w, twin, "Twin Store", "5512345678");
+    await twin.ok("POST", "/seller/application/submit", { consent: true, accurate: true });
+    const id = (await twin.refresh()).user.store.id;
+    expect((await admin.ok("GET", `/admin/verification/${id}`)).duplicates).toHaveLength(1);
+  });
+});
+
+describe("identity documents", () => {
+  it("are encrypted at rest and never reachable without permission", async () => {
+    const doc = await w.one("SELECT id, object_key, store_id FROM verification_documents WHERE store_id = ? AND kind = 'nid_front'", shop.storeId);
+    const stored = new Uint8Array(await (await w.env.PRIVATE_DOCUMENTS.get(doc.object_key))!.arrayBuffer());
+    const original = new Uint8Array(await png().arrayBuffer());
+    expect(Buffer.from(stored).includes(Buffer.from(original.subarray(0, 8)))).toBe(false);
+    const row = await w.one("SELECT nid_number_enc, legal_name_enc FROM seller_verifications WHERE store_id = ?", shop.storeId);
+    expect(JSON.stringify(row)).not.toContain("Rahim");
+
+    const path = `/admin/verification/${shop.storeId}/documents/${doc.id}`;
+    expect((await w.visitor().get(path)).status).toBe(401);
+    for (const who of [shop.client, rival.client]) expectCode(await who.get(path), 403, "ADMIN_FORBIDDEN");
+    expect((await w.visitor().raw("GET", `/media/${doc.object_key}`)).status).toBe(404);
+
+    const res = await admin.raw("GET", `/api${path}`);
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(original);
+    expect(res.headers.get("cache-control")).toContain("no-store");
+    const log = await w.one("SELECT COUNT(*) n FROM admin_audit_logs WHERE action = 'kyc.document_viewed' AND target_id = ?", shop.storeId);
+    expect(log.n).toBe(1);
+  });
+
+  it("need the separate identity permission, and every read is logged", async () => {
+    const officer = await signUp(w, "moderator@shop.test");
+    await admin.ok("PUT", "/admin/security/members", { email: "moderator@shop.test", roleId: "role_catalog_moderator" });
+    await officer.refresh();
+    expectCode(await officer.post(`/admin/verification/${shop.storeId}/identity`), 403, "ADMIN_FORBIDDEN");
+    const identity = await admin.ok("POST", `/admin/verification/${shop.storeId}/identity`);
+    expect(identity.nidNumber).toMatch(/^\d{13}$/);
+    const log = await w.one("SELECT summary, metadata FROM admin_audit_logs WHERE action = 'kyc.identity_viewed'");
+    expect(JSON.stringify(log)).not.toContain(identity.nidNumber);
+    const listing = await admin.ok("GET", "/admin/verification?status=approved");
+    expect(JSON.stringify(listing)).not.toContain(identity.nidNumber);
+  });
+
+  it("reject files that are not what they claim to be", async () => {
+    const c = await signUp(w, "files@shop.test");
+    await c.ok("POST", "/seller/application", {});
+    const form = new FormData();
+    form.set("kind", "nid_front");
+    form.set("file", new File(["<svg onload=alert(1)>"], "nid.png", { type: "image/png" }));
+    expectCode(await c.post("/seller/application/documents", form), 415, "FILE_TYPE");
+  });
+
+  it("are deleted when retention ends", async () => {
+    const c = await signUp(w, "rejected@shop.test");
+    await fillApplication(w, c, "Short Lived");
+    await c.ok("POST", "/seller/application/submit", { consent: true, accurate: true });
+    const id = (await c.refresh()).user.store.id;
+    await admin.ok("POST", `/admin/verification/${id}/decision`, { decision: "reject", note: "The documents do not match the name." });
+    const keys = await w.all("SELECT object_key FROM verification_documents WHERE store_id = ?", id);
+    expect(keys).toHaveLength(2);
+    await w.run("UPDATE seller_verifications SET purge_after = ? WHERE store_id = ?", Date.now() - 1000, id);
+    await admin.ok("POST", "/admin/setup/maintenance");
+    expect(await w.one("SELECT nid_number_enc, legal_name_enc, (SELECT COUNT(*) FROM verification_documents WHERE store_id = v.store_id) docs FROM seller_verifications v WHERE store_id = ?", id)).toEqual({ nid_number_enc: null, legal_name_enc: null, docs: 0 });
+    expect(await w.env.PRIVATE_DOCUMENTS.get(keys[0].object_key)).toBeNull();
+  });
+});
+
+describe("public store page", () => {
+  it("shows no private contact or verification data", async () => {
+    const page = JSON.stringify(await w.visitor().ok("GET", `/stores/${shop.slug}`));
+    for (const secret of ["01812345678", "store@shop.test", "Rahim", "01712345678", "volthouse@shop.test", "nid"]) expect(page).not.toContain(secret);
+  });
+  it("shows support contact only when the seller turns it on", async () => {
+    const base = { description: "Development boards and sensors with local support.", isOpen: true, returnWindowDays: 7, handlingDays: 1, supportPhone: "01612345678" };
+    await shop.client.ok("PATCH", "/seller/store", { ...base, showSupportContact: false });
+    expect((await w.visitor().ok("GET", `/stores/${shop.slug}`)).supportPhone).toBe("");
+    await shop.client.ok("PATCH", "/seller/store", { ...base, showSupportContact: true });
+    expect((await w.visitor().ok("GET", `/stores/${shop.slug}`)).supportPhone).toBe("01612345678");
+  });
+});
+
+describe("listings", () => {
+  it("cannot be published without a delivery zone", async () => {
+    const c = await signUp(w, "nozone@shop.test");
+    await fillApplication(w, c, "No Zone");
+    await c.ok("POST", "/seller/application/submit", { consent: true, accurate: true });
+    const id = (await c.refresh()).user.store.id;
+    await admin.ok("POST", `/admin/verification/${id}/decision`, { decision: "approve" });
+    await c.refresh();
+    await expect(listProduct(w, { client: c, storeId: id, slug: "" })).rejects.toThrow("SHIPPING_REQUIRED");
+  });
+
+  it("keep price, SKU and stock per variant and reject duplicate SKUs", async () => {
+    const p = await listProduct(w, shop, { name: "Raspberry Pi 5 single-board computer", modelNumber: "Raspberry Pi 5", variants: [{ name: "4 GB", sku: "PI5-4", price: 850_000, stock: 4 }, { name: "8 GB", sku: "PI5-8", price: 1_150_000, salePrice: 1_100_000, stock: 2 }] });
+    const page = await w.visitor().ok("GET", `/products/${p.slug}`);
+    expect(page.variants.map((v: Record<string, unknown>) => [v.name, v.price, v.stock])).toEqual([["4 GB", 850_000, 4], ["8 GB", 1_100_000, 2]]);
+    await expect(listProduct(w, shop, {}, { sku: "PI5-4" })).rejects.toThrow("SKU");
+    await listProduct(w, rival, {}, { sku: "PI5-4" });
+  });
+
+  it("wait for review when moderation is on", async () => {
+    const { site } = await admin.ok("GET", "/admin/settings");
+    await admin.ok("PUT", "/admin/settings/site", { ...site, requireProductReview: true });
+    await expect(listProduct(w, shop, { name: "Waiting for review board" })).rejects.toThrow("needs review");
+    const row = await w.one("SELECT id, slug FROM products WHERE name = 'Waiting for review board'");
+    expect((await w.visitor().get(`/products/${row.slug}`)).status).toBe(404);
+    await admin.ok("POST", `/admin/products/${row.id}/moderate`, { action: "approve", note: "" });
+    expect((await w.visitor().get(`/products/${row.slug}`)).status).toBe(200);
+    await admin.ok("PUT", "/admin/settings/site", { ...site, requireProductReview: false });
+  });
+});
+
+describe("cross-seller access", () => {
+  it("never lets one seller read or change another seller's records", async () => {
+    const p = await listProduct(w, shop, { name: "Private stock board" });
+    const buyer = await signUp(w, "crossbuyer@shop.test");
+    const order = await buy(buyer, { variantId: p.variantId });
+    const { order_id } = await w.one("SELECT order_id FROM invoices WHERE id = ?", order.body.invoiceId);
+    const zone = await w.one("SELECT id FROM seller_shipping_zones WHERE store_id = ?", shop.storeId);
+    const { id: coupon } = await shop.client.ok("POST", "/seller/coupons", { code: "OWNED", kind: "percent", percentOff: 5 });
+    const r = rival.client;
+    const zoneBody = { name: "Mine", areas: [{ district: "Dhaka" }], rates: [{ service: "standard", fee: 0, minDays: 0, maxDays: 1 }] };
+    const attempts = await Promise.all([
+      r.get(`/seller/products/${p.id}`), r.post(`/seller/products/${p.id}/status`, { action: "archive" }), r.delete(`/seller/products/${p.id}`), r.post(`/seller/inventory/${p.variantId}`, { onHand: 0 }),
+      r.get(`/seller/orders/${order_id}`), r.post(`/seller/orders/${order_id}/status`, { status: "confirmed" }), r.post(`/seller/orders/${order_id}/cancel`, { reasonCode: "out_of_stock" }), r.post(`/seller/orders/${order_id}/payment`, { status: "cod_collected" }),
+      r.put(`/seller/shipping/${zone.id}`, zoneBody), r.delete(`/seller/shipping/${zone.id}`), r.put(`/seller/coupons/${coupon}`, { code: "STOLEN", kind: "percent", percentOff: 90 }), r.delete(`/seller/coupons/${coupon}`),
+    ]);
+    expect(attempts.map((a) => a.status)).toEqual(attempts.map(() => 404));
+    expect((await r.get(`/seller/inventory/${p.variantId}/history`)).body).toEqual([]);
+    expect((await r.ok("GET", "/seller/orders")).items).toEqual([]);
+    expect((await buyer.get("/seller/orders")).status).toBe(403);
+  });
+
+  it("does not accept another seller's uploaded images", async () => {
+    const image = await rival.client.upload("product");
+    await expect(listProduct(w, shop, { images: [{ id: image.id, alt: "" }] })).rejects.toThrow("ASSET_INVALID");
+  });
+});
+
+describe("suspension", () => {
+  it("hides the store and its listings at once", async () => {
+    const temp = await openShop(w, admin, "Temp Traders");
+    const p = await listProduct(w, temp, { name: "Suspended seller board" });
+    await admin.ok("POST", `/admin/stores/${temp.storeId}/status`, { status: "suspended", reason: "Repeated policy violations" });
+    const guest = w.visitor();
+    expect((await guest.get(`/stores/${temp.slug}`)).status).toBe(404);
+    expect((await guest.get(`/products/${p.slug}`)).status).toBe(404);
+    expect((await guest.post("/cart/items", { variantId: p.variantId })).status).toBe(404);
+    expect((await guest.ok("GET", "/products?q=suspended")).items).toEqual([]);
+  });
+});

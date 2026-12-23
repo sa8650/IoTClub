@@ -152,7 +152,7 @@ export async function superAdmin(world: World, email = "admin@shop.test"): Promi
 export const PERSONAL = { legalName: "Rahim Uddin", dateOfBirth: "1990-05-14", contactPhone: "01712345678", contactEmail: "rahim@shop.test", presentAddress: "House 4, Road 7, Dhanmondi, Dhaka", permanentAddress: "Village Char, Cumilla Sadar, Cumilla" };
 export const storeInfo = (name: string) => ({ name, description: "Development boards and sensors with local support.", businessType: "sole_proprietorship", primaryCategoryId: "cat_temperature_sensors", businessAddress: "Shop 12, Elephant Road", district: "Dhaka", area: "Dhanmondi", businessPhone: "01812345678", businessEmail: "store@shop.test" });
 
-export async function fillApplication(world: World, seller: Client, storeName: string, nid = "1990123456789"): Promise<void> {
+export async function fillApplication(_world: World, seller: Client, storeName: string, nid = "1990123456789"): Promise<void> {
   await seller.ok("POST", "/seller/application", {});
   await seller.ok("PUT", "/seller/application/personal", PERSONAL);
   await seller.ok("PUT", "/seller/application/store", storeInfo(storeName));

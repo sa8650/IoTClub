@@ -150,7 +150,7 @@ account.get("/notifications", async (c) => {
   const p = readPage(c.req.query(), 20, 50);
   const audience = c.req.query("audience") ?? "";
   const [rows, count] = await c.var.db.many<[Record<string, unknown>, { n: number }]>(
-    c.var.db.stmt("SELECT id, audience, kind, title, body, link, read_at readAt, created_at createdAt FROM notifications WHERE user_id = ?1 AND (?2 = '' OR audience = ?2) ORDER BY created_at DESC LIMIT ?3 OFFSET ?4", user.id, audience, p.pageSize, p.offset),
+    c.var.db.stmt("SELECT id, audience, kind, title, body, link, read_at readAt, created_at createdAt FROM notifications WHERE user_id = ?1 AND (?2 = '' OR audience = ?2) ORDER BY created_at DESC, rowid DESC LIMIT ?3 OFFSET ?4", user.id, audience, p.pageSize, p.offset),
     c.var.db.stmt("SELECT COUNT(*) n FROM notifications WHERE user_id = ?1 AND (?2 = '' OR audience = ?2)", user.id, audience),
   );
   return c.json(paged(rows, count[0]?.n ?? 0, p));

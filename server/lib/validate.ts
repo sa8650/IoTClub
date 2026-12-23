@@ -16,7 +16,8 @@ export async function readBody<S extends z.ZodType>(c: Ctx, schema: S): Promise<
   const result = schema.safeParse(raw);
   if (result.success) return result.data;
   const fields: Record<string, string> = {};
-  for (const issue of result.error.issues) fields[issue.path.join(".") || "form"] ??= issue.message;
+  // Schema messages are written for people; the library's own defaults ("Invalid option: ...") are not.
+  for (const issue of result.error.issues) fields[issue.path.join(".") || "form"] ??= issue.message.startsWith("Invalid option") ? "Choose one of the listed options." : issue.message.startsWith("Invalid input") ? "This field is missing or not valid." : issue.message;
   throw new AppError(422, "VALIDATION", Object.values(fields)[0] ?? "Check the form and try again.", { fields });
 }
 

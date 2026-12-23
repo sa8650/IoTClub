@@ -31,11 +31,16 @@ export interface SellerSignals {
 
 const NEUTRAL_SELLER = 70;
 
-export function scoreSeller(s: SellerSignals, w: RankingSettings["seller"]): { score: number; confidence: number; tier: string; breakdown: Breakdown } {
+const NO_SELLER_SIGNALS: SellerSignals = {
+  reviewers: 0, ratingSum: 0, negative: 0, completed: 0, undelivered: 0, accepted: 0, sellerCancelled: 0,
+  shipped: 0, onTime: 0, overdue: 0, complaints: 0, faultReturns: 0, violationPoints: 0, overridePoints: 0,
+};
+
+function sellerFactors(s: SellerSignals, w: RankingSettings["seller"]): Factor[] {
   const rating = bayesianRating(s.ratingSum, s.reviewers, w.ratingPriorMean, w.ratingPriorWeight);
   const dispatched = s.completed + s.undelivered;
   const late = s.shipped + s.overdue;
-  const factors = [
+  return [
     factor("rating", "Verified ratings", w.rating, (rating - 1) / 4, s.reviewers ? `${round(s.ratingSum / s.reviewers, 1)} average from ${s.reviewers} verified ${s.reviewers === 1 ? "buyer" : "buyers"}, ${s.negative} negative` : "No verified ratings yet"),
     factor("delivery", "Successful delivery", w.delivery, smoothed(s.completed, dispatched, 0.9, 5), `${s.completed} delivered, ${s.undelivered} not delivered`),
     factor("cancellations", "Seller cancellations", w.cancellations, 1 - 4 * (s.sellerCancelled / (s.accepted + 5)), `${s.sellerCancelled} caused by the seller`),
@@ -44,11 +49,23 @@ export function scoreSeller(s: SellerSignals, w: RankingSettings["seller"]): { s
     factor("returns", "Returns caused by the seller", w.returns, 1 - 4 * (s.faultReturns / (s.accepted + 5)), `${s.faultReturns} refunded returns`),
     factor("experience", "Completed orders", w.experience, Math.log10(1 + s.completed) / Math.log10(201), `${s.completed} completed`),
   ];
+}
+
+/**
+ * New stores start at a neutral score. Completed orders earn trust gradually. Failures the
+ * seller caused count as evidence at once, so a store cannot hide behind having no history.
+ */
+export function scoreSeller(s: SellerSignals, w: RankingSettings["seller"]): { score: number; confidence: number; tier: string; breakdown: Breakdown } {
+  const factors = sellerFactors(s, w);
   const raw = total(factors);
-  const confidence = s.completed / (s.completed + 4);
+  const blank = total(sellerFactors(NO_SELLER_SIGNALS, w));
+  const share = (n: number): number => n / (n + 4);
+  const confidence = share(s.completed);
+  const evidence = share(s.completed + s.undelivered + s.sellerCancelled + s.complaints + s.faultReturns + s.overdue);
+  const blended = NEUTRAL_SELLER + (blank - NEUTRAL_SELLER) * confidence + (raw - blank) * evidence;
   const violations = Math.min(30, s.violationPoints);
   const adjustments = [
-    { label: `Limited history: blended toward the neutral score of ${NEUTRAL_SELLER}`, points: round((NEUTRAL_SELLER - raw) * (1 - confidence)) },
+    { label: `Limited history: held near the neutral score of ${NEUTRAL_SELLER}`, points: round(blended - raw) },
     ...(violations ? [{ label: "Policy violations", points: -violations }] : []),
     ...(s.overridePoints ? [{ label: "Manual adjustment by an administrator", points: s.overridePoints }] : []),
   ];
