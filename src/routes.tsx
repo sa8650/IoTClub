@@ -1,7 +1,7 @@
 import { useEffect, type ComponentType } from "react";
 import { createBrowserRouter, Link, Outlet, ScrollRestoration, useRouteError, type RouteObject } from "react-router";
 import { ShopLayout } from "./components/shell";
-import { Button, buttonClass, Empty } from "./components/ui";
+import { AskProvider, Button, buttonClass, Empty, Toaster } from "./components/ui";
 
 /** After a release, old chunk names are gone. One reload picks up the new ones. */
 async function fresh<T>(load: () => Promise<T>): Promise<T> {
@@ -20,7 +20,7 @@ const account = (name: string) => page(() => import("./pages/account/index"), na
 const seller = (name: string) => page(() => import("./pages/seller/index"), name);
 const admin = (name: string) => page(() => import("./pages/admin/index"), name);
 
-function Root() { return <><ScrollRestoration getKey={(l) => l.pathname + l.search} /><Outlet /></>; }
+function Root() { return <Toaster><AskProvider><ScrollRestoration /><Outlet /></AskProvider></Toaster>; }
 
 function Crash() {
   const error = useRouteError();

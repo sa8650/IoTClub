@@ -5,6 +5,7 @@ import { CategoryIcon, GridSkeleton, ProductTile, StoreTile } from "../../compon
 import { useDistrict } from "../../components/shell";
 import { buttonClass, cx, Empty, IconButton, LinkButton, Load } from "../../components/ui";
 import { query } from "../../lib/api";
+import { count } from "../../lib/format";
 import { recentProducts, useApi } from "../../lib/hooks";
 import { useSession } from "../../lib/session";
 import type { Category, ProductCard, StoreCard } from "../../lib/types";
@@ -58,7 +59,7 @@ function Shelf({ products }: { products: ProductCard[] }) {
 function CategoryRail({ items }: { items: Category[] }) {
   return (
     <ul className="grid grid-cols-2 overflow-hidden rounded-box border bg-surface sm:grid-cols-3 lg:grid-cols-4 [&>li]:-mr-px [&>li]:-mb-px [&>li]:border-r [&>li]:border-b">
-      {items.map((c) => <li key={c.id}><Link to={`/category/${c.slug}`} className="flex h-full items-center gap-3 px-3.5 py-3.5 hover:bg-sunken/70 sm:px-4"><CategoryIcon name={c.icon} className="size-5.5 shrink-0 text-brand" /><span className="min-w-0"><span className="block leading-snug font-medium">{c.name}</span>{c.count > 0 && <span className="text-sm text-muted">{c.count}</span>}</span></Link></li>)}
+      {items.map((c) => <li key={c.id}><Link to={`/category/${c.slug}`} className="flex h-full items-center gap-3 px-3.5 py-3.5 hover:bg-sunken/70 sm:px-4"><CategoryIcon name={c.icon} className="size-5.5 shrink-0 text-brand" /><span className="min-w-0"><span className="block leading-snug font-medium">{c.name}</span>{c.count > 0 && <span className="text-sm text-muted">{count(c.count, "product")}</span>}</span></Link></li>)}
       <li><Link to="/categories" className="flex h-full items-center gap-3 px-3.5 py-3.5 text-brand hover:bg-sunken/70 sm:px-4"><ArrowRight className="size-5 shrink-0" aria-hidden /><span className="font-medium">All categories</span></Link></li>
     </ul>
   );

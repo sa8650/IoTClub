@@ -24,10 +24,10 @@ export async function cardsByIds(db: Db, ids: string[], publicOnly = true): Prom
     `SELECT p.id, p.slug, p.name, p.model_number, b.name brand, p.condition, p.price_minor, p.list_price_minor, p.discount_percent, p.available_stock,
             p.variant_count, p.rating_avg, p.rating_count, COALESCE(m.thumb_key, m.object_key) image_key, p.store_id, s.name store_name, s.slug store_slug, s.is_open, p.status,
             (SELECT json_group_array(v) FROM (
-               SELECT ps.value || CASE WHEN ps.unit = '' THEN '' ELSE ' ' || ps.unit END v
-               FROM product_specs ps JOIN categories pc ON pc.id = p.category_id
+               SELECT ps.value || CASE WHEN ps.unit <> '' THEN ' ' || ps.unit WHEN d.value_type = 'number' THEN ' ' || CASE WHEN d.label GLOB '[A-Z][a-z]*' THEN lower(d.label) ELSE d.label END ELSE '' END v
+               FROM product_specs ps JOIN spec_definitions d ON d.key = ps.spec_key JOIN categories pc ON pc.id = p.category_id
                JOIN category_specs cs ON cs.spec_key = ps.spec_key AND cs.category_id = COALESCE(pc.parent_id, pc.id) AND cs.is_highlight = 1
-               WHERE ps.product_id = p.id ORDER BY cs.position LIMIT 3)) specs
+               WHERE ps.product_id = p.id AND ps.value <> 'None' ORDER BY cs.position LIMIT 3)) specs
      FROM json_each(?) ids JOIN products p ON p.id = ids.value JOIN seller_stores s ON s.id = p.store_id
      LEFT JOIN brands b ON b.id = p.brand_id LEFT JOIN media_assets m ON m.id = p.primary_image_id
      ${publicOnly ? `WHERE ${PUBLIC_SQL}` : ""} ORDER BY ids.key`,

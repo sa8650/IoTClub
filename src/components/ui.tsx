@@ -366,10 +366,10 @@ export function Facts({ items, className }: { items: [string, ReactNode][]; clas
 export interface Stat { label: string; value: ReactNode; note?: ReactNode; to?: string; alert?: boolean }
 export function Stats({ items }: { items: Stat[] }) {
   return (
-    <dl className="box grid grid-cols-2 gap-px overflow-hidden bg-line md:grid-cols-[repeat(auto-fit,minmax(10rem,1fr))]">
+    <dl className={cx("box grid grid-cols-2 overflow-hidden [&>*]:-mr-px [&>*]:-mb-px [&>*]:border-r [&>*]:border-b", items.length === 8 ? "md:grid-cols-4" : "md:grid-cols-[repeat(auto-fit,minmax(9rem,1fr))]")}>
       {items.map((s) => {
         const body = <><dt className="text-sm text-muted">{s.label}</dt><dd className={cx("mt-0.5 text-xl font-semibold", s.alert && "text-copper")}>{s.value}</dd>{s.note && <dd className="text-sm text-muted">{s.note}</dd>}</>;
-        return s.to ? <Link key={s.label} to={s.to} className="bg-surface p-4 hover:bg-sunken/60">{body}</Link> : <div key={s.label} className="bg-surface p-4">{body}</div>;
+        return s.to ? <Link key={s.label} to={s.to} className="p-4 hover:bg-sunken/60">{body}</Link> : <div key={s.label} className="p-4">{body}</div>;
       })}
     </dl>
   );

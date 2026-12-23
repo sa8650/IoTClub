@@ -169,7 +169,7 @@ function MethodForm({ method, saved, done }: { method: PaymentMethod; saved?: Me
   const form = useForm({ accountType: saved?.accountType && saved.accountType !== "none" ? saved.accountType : "personal", accountName: saved?.accountName ?? user?.store?.name ?? "", accountNumber: saved?.accountNumber ?? "", instructions: saved?.instructions ?? "", requiresReference: saved ? Boolean(saved.requiresReference) : true, isEnabled: saved ? Boolean(saved.isEnabled) : true });
   const v = form.values;
   return (
-    <Panel title={PAYMENT_METHOD_LABEL[method]} action={cod ? <Badge tone="good">Always on</Badge> : saved && <Badge tone={saved.isEnabled ? "good" : "neutral"}>{saved.isEnabled ? "On" : "Off"}</Badge>}>
+    <Panel title={PAYMENT_METHOD_LABEL[method]} action={cod ? <Badge tone="good">Always on</Badge> : <Badge tone={saved?.isEnabled ? "good" : "neutral"}>{!saved ? "Not set up" : saved.isEnabled ? "On" : "Off"}</Badge>}>
       <form className="space-y-4" onSubmit={form.submit(async (x) => { await api.put(`/seller/payment-methods/${method}`, cod ? { instructions: x.instructions, isEnabled: true } : x); toast(`${PAYMENT_METHOD_LABEL[method]} saved`); await done(); })}>
         <FormError message={form.message} />
         {!cod && <><div className="grid gap-4 sm:grid-cols-3"><Select label="Account type" options={{ personal: "Personal", merchant: "Merchant", agent: "Agent" }} {...form.text("accountType")} /><Input label="Account name" {...form.text("accountName")} /><Input label="Number" type="tel" inputMode="tel" placeholder="01XXXXXXXXX" {...form.text("accountNumber")} /></div>

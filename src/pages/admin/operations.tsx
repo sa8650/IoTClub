@@ -37,13 +37,13 @@ export function Orders() {
         <Pick label="Payment status" placeholder="Any payment status" options={PAYMENT_STATUS_LABEL} value={get("paymentStatus")} onChange={(e) => set({ paymentStatus: e.target.value })} />
       </div>
       <Load of={list}>{(d) => <><Table rows={d.items} rowKey={(o) => o.id} to={(o) => `/admin/orders/${o.id}`} empty={<Empty icon={ClipboardList} title="No orders match" />} columns={[
-        { head: "Order", cell: (o) => <span className="font-mono">{o.invoiceId}</span> },
+        { head: "Order", cell: (o) => <span className="font-mono whitespace-nowrap">{o.invoiceId}</span> },
         { head: "Store", cell: (o) => o.storeName },
         { head: "Customer", cell: (o) => <>{o.customerName}{Boolean(o.isGuest) && <span className="text-muted"> (guest)</span>}<span className="block text-muted">{o.district}</span></> },
         { head: "Status", cell: (o) => <Status kind="order" value={o.status} /> },
         { head: "Payment", cell: (o) => <>{PAYMENT_METHOD_LABEL[o.paymentMethod]}<span className="block text-muted">{PAYMENT_STATUS_LABEL[o.paymentStatus]}</span></> },
         { head: "Courier", wide: true, cell: (o) => <>{o.courierName}<span className="block font-mono text-xs text-muted">{o.trackingNumber}</span></> },
-        { head: "Placed", cell: (o) => ago(o.createdAt) },
+        { head: "Placed", cell: (o) => <span className="whitespace-nowrap">{ago(o.createdAt)}</span> },
         { head: "Total", right: true, cell: (o) => money(o.total) },
       ]} /><Pager page={d.page} pages={d.pages} total={d.total} noun="order" /></>}</Load>
     </div>
@@ -68,7 +68,7 @@ export function OrderDetail() {
       {(o) => (
         <div className="max-w-6xl">
           <Crumbs items={[{ label: "Orders", to: "/admin/orders" }, { label: o.invoiceId }]} />
-          <PageHead title={<span className="font-mono">{o.invoiceId}</span>} action={can("orders.manage") && PRE_DISPATCH.includes(o.status) && <Button tone="danger" busy={busy} onClick={() => void cancel()}>Cancel order</Button>}>Placed {dateTime(o.createdAt)} from <Link className="font-medium text-ink hover:underline" to={`/admin/stores/${o.store.id}`}>{o.store.name}</Link></PageHead>
+          <PageHead title={<span className="font-mono whitespace-nowrap">{o.invoiceId}</span>} action={can("orders.manage") && PRE_DISPATCH.includes(o.status) && <Button tone="danger" busy={busy} onClick={() => void cancel()}>Cancel order</Button>}>Placed {dateTime(o.createdAt)} from <Link className="font-medium text-ink hover:underline" to={`/admin/stores/${o.store.id}`}>{o.store.name}</Link></PageHead>
           <Panel className="mb-6"><Tracker o={o} /></Panel>
           <div className="grid gap-6 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
             <div className="min-w-0 space-y-6">
@@ -165,7 +165,7 @@ export function SupportQueue() {
         { head: "Priority", cell: (x) => <Badge tone={x.priority === "urgent" ? "danger" : x.priority === "high" ? "warn" : "neutral"}>{PRIORITY[x.priority]}</Badge> },
         { head: "Store", wide: true, cell: (x) => x.storeName ?? "" },
         { head: "Assigned to", wide: true, cell: (x) => x.assignee ?? "Nobody" },
-        { head: "Updated", cell: (x) => ago(x.updatedAt) },
+        { head: "Updated", cell: (x) => <span className="whitespace-nowrap">{ago(x.updatedAt)}</span> },
       ]} /><Pager page={d.page} pages={d.pages} total={d.total} noun="request" /></>}</Load>
     </div>
   );

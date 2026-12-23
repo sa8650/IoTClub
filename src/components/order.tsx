@@ -66,7 +66,7 @@ export function Proofs({ o, href }: { o: OrderView; href: (proofId: string) => s
   return <Panel title="Proof of delivery"><ul className="space-y-4">{o.proofs.map((p) => <li key={p.id}><p className="font-medium">Delivered {dateTime(p.deliveredAt)}{p.recipientName && `, received by ${p.recipientName}`}</p>{p.note && <p className="text-muted">{p.note}</p>}{p.hasFile ? <a href={href(p.id)} target="_blank" rel="noopener" className={buttonClass("plain", "sm", "mt-2")}><FileText className="size-4" aria-hidden />Open file</a> : null}</li>)}</ul></Panel>;
 }
 export function Timeline({ o }: { o: OrderView }) {
-  const rows = [...o.events].sort((a, b) => b.createdAt - a.createdAt);
+  const rows = [...o.events].reverse();
   return <ol className="space-y-3.5">{rows.map((e, i) => <li key={i} className="flex gap-3"><span aria-hidden className={cx("mt-2 size-2 shrink-0 rounded-full", i === 0 ? "bg-brand" : "bg-line-strong")} /><div className="min-w-0"><p className={i === 0 ? "font-medium" : ""}>{e.event}</p>{e.note && <p className="text-sm [overflow-wrap:anywhere]">{e.note}</p>}<p className="text-sm text-muted">{dateTime(e.createdAt)}, {e.actorType === "admin" ? "marketplace" : e.actorType}</p></div></li>)}</ol>;
 }
 export function ReturnSummary({ o, r, children }: { o: OrderView; r: OrderView["returns"][number]; children?: ReactNode }) {

@@ -123,7 +123,7 @@ function View({ p }: { p: ProductView }) {
   const [qty, setQty] = useState(1);
   const v = p.variants.find((x) => x.id === variantId) ?? first;
   const { busy, add } = useAddToCart();
-  const discount = v.listPrice > v.price ? Math.round((1 - v.price / v.listPrice) * 100) : 0;
+  const discount = v.listPrice > v.price ? Math.floor(((v.listPrice - v.price) / v.listPrice) * 100) : 0;
   const gone = v.stock <= 0;
   const blocked = p.status !== "published" ? "This listing is not public. Only you can see it." : !p.store.isOpen ? p.store.closedMessage || "This store is closed for now." : null;
   useEffect(() => { rememberProduct(p.id); if (!p.isOwner && p.status === "published") api.post(`/products/${p.id}/view`).catch(() => undefined); }, [p.id, p.isOwner, p.status]);

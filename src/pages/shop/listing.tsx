@@ -41,17 +41,16 @@ function PriceRange({ min, max }: { min: number; max: number }) {
     </form>
   );
 }
-function Filters({ facets, locked, categorySlug }: { facets: Listing["facets"]; locked: string[]; categorySlug?: string }) {
+function Filters({ facets, locked }: { facets: Listing["facets"]; locked: string[] }) {
   const { get, set } = useFilters();
   if (!facets) return null;
   return (
     <div>
       <Group title="Availability"><Tick checked={get("inStock") === "1"} onChange={(e) => set({ inStock: e.target.checked ? "1" : null })}>In stock</Tick><Tick checked={get("discounted") === "1"} onChange={(e) => set({ discounted: e.target.checked ? "1" : null })}>On offer</Tick></Group>
       {!locked.includes("category") && facets.categories.length > 1 && <Group title="Category"><ul>{facets.categories.slice(0, 10).map((c) => <li key={c.slug}><button type="button" aria-pressed={get("category") === c.slug} onClick={() => set({ category: get("category") === c.slug ? null : c.slug })} className={cx("min-h-8 text-left hover:underline", get("category") === c.slug && "font-semibold text-brand")}>{c.name} <span className="text-sm text-muted">{c.n}</span></button></li>)}</ul></Group>}
-      {categorySlug && facets.categories.length > 1 && <Group title="Narrow down"><ul>{facets.categories.filter((c) => c.slug !== categorySlug).map((c) => <li key={c.slug}><Link to={`/category/${c.slug}`} className="flex min-h-8 items-center gap-1.5 hover:underline">{c.name}<span className="text-sm text-muted">{c.n}</span></Link></li>)}</ul></Group>}
       {facets.price.max > facets.price.min && <Group title="Price"><PriceRange {...facets.price} /></Group>}
       {!locked.includes("brand") && facets.brands.length > 1 && <Group title="Brand"><Choices name="brand" options={facets.brands.map((b) => ({ value: b.slug, label: b.name, n: b.n }))} /></Group>}
-      {facets.specs.map((s) => <Group key={s.key} title={s.label}><Choices name={`spec.${s.key}`} options={s.values.map((v) => ({ value: v.key, label: v.value, n: v.count }))} /></Group>)}
+      {facets.specs.map((s, i) => <Group key={s.key} title={s.label} open={i < 4 || Boolean(get(`spec.${s.key}`))}><Choices name={`spec.${s.key}`} options={s.values.map((v) => ({ value: v.key, label: v.value, n: v.count }))} /></Group>)}
       {facets.conditions.length > 1 && <Group title="Condition"><Choices name="condition" options={facets.conditions.map((k) => ({ value: k.condition, label: CONDITION_LABEL[k.condition], n: k.n }))} /></Group>}
       <Group title="Rating" open={Boolean(get("rating"))}>{["4", "3"].map((r) => <Tick key={r} type="radio" name="rating" checked={get("rating") === r} onClick={() => { if (get("rating") === r) set({ rating: null }); }} onChange={() => set({ rating: r })}>{r} stars and up</Tick>)}</Group>
       <Group title="Delivers to" open={Boolean(get("shipsTo"))}><Pick label="Delivers to district" className="w-full!" placeholder="Any district" options={districtOptions} value={get("shipsTo")} onChange={(e) => set({ shipsTo: e.target.value })} /></Group>
@@ -60,7 +59,7 @@ function Filters({ facets, locked, categorySlug }: { facets: Listing["facets"]; 
 }
 
 /** Filterable product list. `fixed` holds filters that belong to the page and cannot be removed. */
-export function ProductList({ fixed = {}, title, intro, crumbs, categorySlug, empty }: { fixed?: Record<string, string>; title?: string; intro?: ReactNode; crumbs?: { label: string; to?: string }[]; categorySlug?: string; empty?: ReactNode }) {
+export function ProductList({ fixed = {}, title, intro, links, crumbs, empty }: { fixed?: Record<string, string>; title?: string; intro?: ReactNode; links?: ReactNode; crumbs?: { label: string; to?: string }[]; empty?: ReactNode }) {
   const { get, set, params } = useFilters();
   const [open, setOpen] = useState(false);
   const locked = Object.keys(fixed);
@@ -84,9 +83,9 @@ export function ProductList({ fixed = {}, title, intro, crumbs, categorySlug, em
   return (
     <div>
       {crumbs && <Crumbs items={crumbs} />}
-      {title && <div className="mb-5"><h1 className="text-2xl">{title}</h1>{intro && <div className="mt-1 max-w-[70ch] text-muted">{intro}</div>}</div>}
+      {title && <div className="mb-5"><h1 className="text-2xl">{title}</h1>{intro && <div className="mt-1 max-w-[70ch] text-muted">{intro}</div>}{links}</div>}
       <div className="lg:grid lg:grid-cols-[15rem_minmax(0,1fr)] lg:gap-8">
-        <aside aria-label="Filters" className="hidden lg:block"><div className="sticky top-32 max-h-[calc(100dvh-9rem)] overflow-y-auto pr-2 pb-6"><Filters facets={facets} locked={locked} categorySlug={categorySlug} /></div></aside>
+        <aside aria-label="Filters" className="hidden lg:block"><div className="pb-6"><Filters facets={facets} locked={locked} /></div></aside>
         <div className="min-w-0">
           <div className="mb-4 flex flex-wrap items-center gap-2.5">
             <p className="mr-auto text-muted" aria-live="polite">{data ? count(data.total, "product") : "Loading"}</p>
@@ -109,7 +108,7 @@ export function ProductList({ fixed = {}, title, intro, crumbs, categorySlug, em
           </Load>
         </div>
       </div>
-      <Dialog open={open} onClose={() => setOpen(false)} title="Filters" side><Filters facets={facets} locked={locked} categorySlug={categorySlug} /><div className="sticky -bottom-5 -mx-5 mt-4 flex gap-2 border-t bg-surface p-4"><Button className="flex-1" onClick={clear}>Clear</Button><Button className="flex-1" tone="primary" onClick={() => setOpen(false)}>Show {data ? data.total : ""}</Button></div></Dialog>
+      <Dialog open={open} onClose={() => setOpen(false)} title="Filters" side><Filters facets={facets} locked={locked} /><div className="sticky -bottom-5 -mx-5 mt-4 flex gap-2 border-t bg-surface p-4"><Button className="flex-1" onClick={clear}>Clear</Button><Button className="flex-1" tone="primary" onClick={() => setOpen(false)}>Show {data ? data.total : ""}</Button></div></Dialog>
     </div>
   );
 }
@@ -134,9 +133,10 @@ export function CategoryPage() {
   const children = parent?.slug === slug ? parent.children ?? [] : [];
   return (
     <div className="page pt-5">
-      <ProductList key={slug} fixed={{ category: slug }} categorySlug={slug} title={current.name}
+      <ProductList key={slug} fixed={{ category: slug }} title={current.name}
         crumbs={[{ label: "Home", to: "/" }, { label: "Categories", to: "/categories" }, ...(parent && parent !== current ? [{ label: parent.name, to: `/category/${parent.slug}` }] : []), { label: current.name }]}
-        intro={<>{current.description}{children.length > 0 && <span className="no-bar mt-3 flex gap-2 overflow-x-auto">{children.map((k) => <Link key={k.id} to={`/category/${k.slug}`} className="inline-flex min-h-9 shrink-0 items-center rounded-full border bg-surface px-3.5 text-sm text-ink hover:bg-sunken">{k.name}</Link>)}</span>}</>}
+        intro={current.description}
+        links={children.length > 0 && <nav aria-label="Narrower categories" className="no-bar -mx-4 mt-3 flex gap-2 overflow-x-auto px-4 sm:mx-0 sm:flex-wrap sm:px-0">{children.map((k) => <Link key={k.id} to={`/category/${k.slug}`} className="inline-flex min-h-9 shrink-0 items-center rounded-full border bg-surface px-3.5 text-sm text-ink hover:bg-sunken">{k.name}</Link>)}</nav>}
         empty={<Empty title={`No ${current.name.toLowerCase()} listed yet`} action={<Link to="/categories" className={buttonClass()}>Browse other categories</Link>}>Sellers have not added products here yet.</Empty>} />
     </div>
   );

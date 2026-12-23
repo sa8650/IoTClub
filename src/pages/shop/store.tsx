@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useParams } from "react-router";
 import { Photo, ProductGrid, StoreLogo, TIER_LABEL, useSignInFirst } from "../../components/bits";
 import { Histogram, MessageSeller, ReportButton, ReviewItem } from "../../components/social";
-import { Badge, Button, cx, Empty, Facts, LinkButton, Load, Note, Pager, Pick, Prose, Stars, Tabs, useAction, useFilters } from "../../components/ui";
+import { Badge, Button, cx, Empty, Facts, LinkButton, Load, Note, Pager, Prose, Stars, Tabs, useAction, useFilters } from "../../components/ui";
 import { api, query } from "../../lib/api";
 import { count, date, days, money } from "../../lib/format";
 import { useApi, useTitle } from "../../lib/hooks";
@@ -71,7 +71,7 @@ export function StorePage() {
           {tab === "about" ? <About s={s} /> : tab === "reviews" ? <StoreReviews s={s} /> : (
             <>
               {plain && s.featured.length > 0 && <section className="mb-10"><h2 className="mb-4 text-lg">Featured by the seller</h2><ProductGrid items={s.featured.slice(0, 5)} /></section>}
-              {(s.collections.length > 0 || s.categories.length > 1) && <div className="mb-5 flex flex-wrap items-center gap-2">{s.collections.map((c) => <button key={c.id} type="button" aria-pressed={get("collection") === c.id} onClick={() => set({ collection: get("collection") === c.id ? null : c.id })} className={cx("min-h-9 rounded-full border px-3.5 text-sm", get("collection") === c.id ? "border-brand bg-brand-soft font-medium" : "bg-surface hover:bg-sunken")}>{c.name} <span className="text-muted">{c.count}</span></button>)}{s.categories.length > 1 && <Pick label="Category" placeholder="All categories" className="h-9!" options={s.categories.map((c) => ({ value: c.slug, label: c.name }))} value={get("category")} onChange={(e) => set({ category: e.target.value })} />}</div>}
+              {s.collections.length > 0 && <div className="mb-5 flex flex-wrap items-center gap-2">{s.collections.map((c) => <button key={c.id} type="button" aria-pressed={get("collection") === c.id} onClick={() => set({ collection: get("collection") === c.id ? null : c.id })} className={cx("min-h-9 rounded-full border px-3.5 text-sm", get("collection") === c.id ? "border-brand bg-brand-soft font-medium" : "bg-surface hover:bg-sunken")}>{c.name} <span className="text-muted">{c.count}</span></button>)}</div>}
               <ProductList fixed={{ store: s.slug }} empty={<Empty title="No products yet">This store has not published anything yet.</Empty>} />
             </>
           )}

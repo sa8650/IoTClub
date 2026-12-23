@@ -25,11 +25,11 @@ export function Orders() {
       <Tabs label="Order group" value={get("group")} onChange={(v) => set({ group: v })} items={GROUPS.filter(([k]) => !["payment", "returns", "cancel_requests", "failed"].includes(k) || counts?.[k] || get("group") === k).map(([value, label]) => ({ value, label, count: value ? counts?.[value] : counts?.total }))} />
       <div className="mb-4 flex flex-wrap gap-2"><SearchBox placeholder="Invoice, name or phone" /><Pick label="Payment method" placeholder="Any payment" options={PAYMENT_METHOD_LABEL} value={get("method")} onChange={(e) => set({ method: e.target.value })} /><Pick label="District" placeholder="Any district" options={districtOptions} value={get("district")} onChange={(e) => set({ district: e.target.value })} /></div>
       <Load of={list}>{(d) => <><Table rows={d.items} rowKey={(o) => o.id} to={(o) => `/seller/orders/${o.id}`} empty={<Empty icon={ClipboardList} title="No orders here" />} columns={[
-        { head: "Order", cell: (o) => <span className="block"><span className="font-mono">{o.invoiceId}</span>{Boolean(o.isNew) && <Badge tone="copper" className="ml-2">New</Badge>}<span className="block max-w-64 truncate text-sm font-normal text-muted">{o.firstItem}{o.itemCount > 1 && ` and ${o.itemCount - 1} more`}</span></span> },
+        { head: "Order", cell: (o) => <span className="block"><span className="font-mono whitespace-nowrap">{o.invoiceId}</span>{Boolean(o.isNew) && <Badge tone="copper" className="ml-2">New</Badge>}<span className="block max-w-64 truncate text-sm font-normal text-muted">{o.firstItem}{o.itemCount > 1 && ` and ${o.itemCount - 1} more`}</span></span> },
         { head: "Customer", cell: (o) => <>{o.customerName}<span className="block text-muted">{o.area}, {o.district}</span></> },
         { head: "Status", cell: (o) => <><Status kind="order" value={o.status} />{o.cancelRequestedAt && !["cancelled"].includes(o.status) && <span className="mt-1 block text-sm text-danger">Wants to cancel</span>}</> },
         { head: "Payment", cell: (o) => <>{PAYMENT_METHOD_LABEL[o.paymentMethod]}{o.paymentStatus === "awaiting_verification" && <span className="block text-copper">Check payment</span>}</> },
-        { head: "Placed", wide: true, cell: (o) => ago(o.createdAt) }, { head: "Total", right: true, cell: (o) => money(o.total) },
+        { head: "Placed", wide: true, cell: (o) => <span className="whitespace-nowrap">{ago(o.createdAt)}</span> }, { head: "Total", right: true, cell: (o) => money(o.total) },
       ]} /><Pager page={d.page} pages={d.pages} total={d.total} noun="order" /></>}</Load>
     </div>
   );
@@ -164,7 +164,7 @@ export function OrderDetail() {
             <InvoicePaper o={o} site={session?.site.siteName ?? "IoTClub"} />
             <div className="max-w-6xl print:hidden" key={o.id}>
               <Crumbs items={[{ label: "Orders", to: "/seller/orders" }, { label: o.invoiceId }]} />
-              <PageHead title={<span className="font-mono">{o.invoiceId}</span>} action={<><PrintButton /><CancelDialog o={o} update={update} /></>}>Placed {date(o.createdAt)} by {o.customer.name}{o.isGuest && " as a guest"}</PageHead>
+              <PageHead title={<span className="font-mono whitespace-nowrap">{o.invoiceId}</span>} action={<><PrintButton /><CancelDialog o={o} update={update} /></>}>Placed {date(o.createdAt)} by {o.customer.name}{o.isGuest && " as a guest"}</PageHead>
               <CancelRequest o={o} update={update} />
               <Panel className="mb-6"><Tracker o={o} /><NextStep o={o} update={update} /></Panel>
               <div className="grid gap-6 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">

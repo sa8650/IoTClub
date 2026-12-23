@@ -170,11 +170,11 @@ export function AddressFields({ value, onChange, error }: { value: AddressValues
 }
 
 /** Shows how a score was built, factor by factor. */
-export function ScoreBreakdown({ score, breakdown }: { score: number; breakdown: Breakdown | null }) {
+export function ScoreBreakdown({ score, breakdown }: { score?: number; breakdown: Breakdown | null }) {
   if (!breakdown?.factors?.length) return <p className="text-muted">No score yet. It appears after the first calculation.</p>;
   return (
     <div>
-      <p className="mb-3 flex items-baseline gap-2"><span className="text-3xl font-semibold">{score.toFixed(1)}</span><span className="text-muted">out of 100</span></p>
+      {score !== undefined && <p className="mb-3 flex items-baseline gap-2"><span className="text-3xl font-semibold">{score.toFixed(1)}</span><span className="text-muted">out of 100</span></p>}
       <ul className="space-y-3">
         {breakdown.factors.map((f) => (
           <li key={f.key}>
