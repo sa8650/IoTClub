@@ -46,7 +46,7 @@ There is no cron job. While people use the site, one request every 30 minutes al
 
 | Problem | Likely cause |
 | --- | --- |
-| "Sign-in is unavailable" or similar | A secret is missing. `/setup` and Setup status say which one. |
+| A message that something is "unavailable until" a name is configured | A secret is missing. `/setup` and Setup status say which one. |
 | No verification emails | The Brevo key or sender. Send a test from Setup status and read the email log. |
 | A product is not in search | It is a draft, waiting for review, or its store is closed. Otherwise use Rebuild search index in Search words. |
 | "This page stopped working" after a release | An old tab. Reloading fixes it. |

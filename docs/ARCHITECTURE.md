@@ -14,7 +14,7 @@ Unknown addresses return a real 404 with the app shell.
 
 **Prices.** `quoteCart` in `server/services/cart.ts` is the only place that works out a price. The cart, checkout and order all use it. Checkout also receives the total the customer saw and refuses the order when it has changed.
 
-**Orders.** Placing an order is one D1 batch: the order, its items, reserved stock, coupon use and the payment succeed or fail together. `assert` statements in the batch stop two customers from buying the last item. An idempotency key makes a repeated click return the first order.
+**Orders.** Placing an order is one D1 batch: the order, its items, reserved stock, coupon use and the payment succeed or fail together. A database constraint (`reserved <= on_hand`) rejects the whole batch when two customers want the last item, and status changes are refused when someone else changed the order first. An idempotency key makes a repeated click return the first order.
 
 **Money and time.** Amounts are integers in poisha. Times are milliseconds since 1970, shown in Dhaka time.
 
