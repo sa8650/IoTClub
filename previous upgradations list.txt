@@ -1,0 +1,409 @@
+# HomecoreOS — Advanced Sensor Ecosystem, Shared Drivers, Pin Management & Firmware Upgrade
+
+Inspect the latest `main` branch and upgrade the complete HomecoreOS sensor ecosystem. This is a cross-platform implementation involving the sensor catalog, shared driver registry, frontend, Worker/API, database, ESP32 firmware, ESP8266 firmware, board pin management, wiring diagrams and documentation.
+
+**Important:** Extend the existing architecture. Do not create a separate sensor system or replace working infrastructure unnecessarily.
+
+## 1. Build a Better Shared Sensor Driver Architecture
+
+Audit and improve the existing:
+
+- `packages/shared/src/sensor-drivers.ts`
+- `packages/shared/src/index.ts`
+- `packages/shared/src/board-validation.ts`
+
+Separate three concepts:
+
+1. **Sensor Category:** Temperature & Humidity, Motion, Energy, Environment, etc.
+2. **Hardware Model / Physical Driver:** DHT22, SHT31, BME280, LD2410, etc.
+3. **Measurement Entities:** Temperature, Humidity, Pressure, Motion, Voltage, Current, etc.
+
+A physical sensor must be selectable once, even when it exposes multiple measurements.
+
+Examples:
+
+- DHT22 → Temperature + Humidity.
+- SHT31 → Temperature + Humidity.
+- BME280 → Temperature + Humidity + Pressure.
+- PZEM-004T → Voltage + Current + Power + Energy.
+- INA219 → Bus Voltage + Current + Power.
+
+Do not require users to add separate physical sensor instances just to access different measurements from the same hardware.
+
+Where different models share the same communication protocol, reuse a common protocol implementation with model-specific configuration and decoding. For example, DHT11/DHT22 and SHT30/SHT31 can share appropriate protocol-family implementations while retaining their own timing, accuracy, and measurement specifications.
+
+Keep genuinely different protocols as separate hardware implementations.
+
+## 2. Expand the Sensor Catalog
+
+Preserve all existing drivers and add the following in priority order.
+
+**Environment & Climate**
+- DHT11
+- SHT3x (SHT30, SHT31, SHT35)
+- AHT20
+- Keep DHT22, BME280 and DS18B20.
+- Consider TMP117 for precision temperature measurement.
+
+**Motion & Occupancy**
+- Keep PIR.
+- LD2410 mmWave Presence Sensor (UART).
+- LD2450 where its protocol and implementation can be fully supported.
+
+**Light & Environment**
+- Keep BH1750.
+- VEML7700 ambient light sensor.
+- SGP30 air-quality sensor, with clearly defined TVOC/eCO₂ measurement semantics.
+
+**Security & Water**
+- Water Leak Detection (GPIO/ADC).
+- Water Level Sensor (GPIO/ADC).
+- Keep Reed Contact.
+
+**Energy Monitoring**
+- INA219.
+- INA226.
+- PZEM-004T (UART).
+- SCT-013 (ADC with appropriate external signal conditioning).
+
+**Garden & Outdoor**
+- Capacitive Soil Moisture.
+- Rain Detection.
+
+**Gas Monitoring**
+- MQ-2.
+- MQ-135.
+
+Do not advertise MQ-series modules as certified gas or fire safety alarms. Include appropriate accuracy, calibration and safety limitations.
+
+Prioritize implementing SHT3x, AHT20, LD2410, Water Leak, Soil Moisture and INA219/INA226 first. Implement the remaining drivers in subsequent stages if necessary.
+
+Do not add catalog entries that falsely imply working firmware support.
+
+## 3. Upgrade Frontend Sensor Management
+
+Modify `apps/web/src/components/hardware/EntityModals.tsx` and associated sensor configuration components.
+
+Replace the current measurement-oriented selection with:
+
+- Sensor Category
+- Hardware Model
+- Communication Interface
+- Connection / Bus Configuration
+- Required Pin Assignments
+- I²C Address or other model-specific settings
+- Available Measurements
+
+The interface should automatically display all measurements supported by the selected hardware model.
+
+For example, selecting BME280 should expose Temperature, Humidity and Pressure without creating three independent physical sensor configurations.
+
+Allow users to select which measurements they want to expose where appropriate, without duplicating hardware bindings.
+
+Show the actual hardware model, driver version, interface and compatibility information.
+
+Automatically filter hardware models using the selected board's capabilities and installed firmware manifest.
+
+Preserve existing sensor records and editing functionality.
+
+## 4. Upgrade Pin Management — Driver-Based Resource Allocation
+
+This is one of the most important changes.
+
+Upgrade:
+
+- `packages/shared/src/gpio-pin-selector.ts`
+- `packages/shared/src/board-validation.ts`
+- `packages/shared/src/sensor-drivers.ts`
+- `apps/web/src/lib/board-pin-helpers.ts`
+- `apps/web/src/lib/use-gpio-pin-field.ts`
+- Related Worker validation and firmware configuration.
+
+Currently, pin management is primarily GPIO-oriented. Expand it into a driver-aware resource allocation system.
+
+Every physical driver must declare its hardware requirements in the shared registry.
+
+Support:
+
+- GPIO Digital Input
+- GPIO Digital Output
+- Bidirectional GPIO
+- ADC
+- I²C SDA + SCL
+- UART TX + RX
+- SPI SCLK + MOSI + MISO + CS
+- 1-Wire
+- Pulse Counter / Interrupt
+- Driver-specific additional pins where required.
+
+### Pin assignment rules
+
+**GPIO**
+- A GPIO cannot be assigned to incompatible devices, sensors or switches.
+- Respect board-specific input-only and output-capable pins.
+- Respect reserved, flash, PSRAM, strapping, BOOT, USB/JTAG and onboard peripheral pins.
+
+**I²C**
+- Multiple compatible sensors can share the same physical SDA/SCL bus.
+- Validate actual bus identity and both bus pins.
+- Different devices can share a bus when their addresses are different.
+- Detect duplicate I²C addresses, including across different driver models.
+- Allow multiple supported I²C buses where the board supports them.
+- Do not fabricate undocumented SDA/SCL pins.
+
+**UART**
+- Assign TX/RX as distinct signal roles.
+- Prevent accidental conflicts with other UART peripherals.
+- Only share a UART bus when the actual hardware and protocol explicitly support multiplexing.
+
+**SPI**
+- Share clock and data lines only when supported.
+- Manage chip-select pins independently.
+- Prevent CS conflicts and incompatible peripheral assignments.
+
+**ADC**
+- Enforce actual ADC channel availability and restrictions per board.
+- Respect ESP8266's single analog input.
+- Support external ADC expansion only when explicitly implemented and configured.
+
+**1-Wire**
+- Permit multiple compatible DS18B20 probes on the same supported physical bus.
+- Prevent conflicts with unrelated GPIO assignments.
+
+### Resource allocation behavior
+
+Create one authoritative driver resource definition that the frontend, Worker/API and firmware configuration can understand.
+
+When a user selects a driver, the system should automatically:
+
+1. Identify its required interfaces.
+2. Identify available compatible board pins.
+3. Identify previously allocated pins and buses.
+4. Detect incompatible assignments.
+5. Suggest suitable pins or documented default buses.
+6. Reserve required resources when the configuration is saved.
+7. Reject invalid configurations on the server, even if the frontend is bypassed.
+
+Show meaningful conflict explanations instead of generic pin errors.
+
+Pin suggestions should preserve useful GPIO resources for future sensors and devices.
+
+**Important:** Do not introduce false conflicts. Shared I²C and 1-Wire buses must work correctly, while incompatible GPIO/UART/SPI assignments must be rejected.
+
+## 5. Upgrade ESP32 Firmware
+
+Audit and extend:
+
+- `firmware/main/sensor_driver_logic.h`
+- `firmware/main/sensor_driver_logic.c`
+- `firmware/main/sensor_drivers.h`
+- `firmware/main/sensor_drivers.c`
+- `firmware/main/io_manager.c`
+- `firmware/main/Kconfig.projbuild`
+
+Implement actual hardware drivers, not catalog-only placeholders.
+
+Requirements:
+
+- Add the required protocol implementations and model-specific decoding.
+- Expand shared I²C bus management where needed.
+- Add UART and SPI resource initialization and management.
+- Support multiple pin roles per physical driver.
+- Validate all hardware bindings before initialization.
+- Release old resources safely when configuration changes.
+- Prevent duplicate bus initialization and duplicate physical sensor reads.
+- Implement appropriate sampling intervals and caching.
+- Use efficient sampling and avoid unnecessary polling.
+- Report sensor-specific initialization and reading errors.
+- Preserve local automation functionality.
+- Keep firmware memory and processing overhead reasonable.
+
+When one physical sensor exposes multiple measurements, read the physical device efficiently and reuse its cached sample rather than repeatedly communicating with it for every measurement entity.
+
+## 6. Upgrade ESP8266 Firmware
+
+ESP8266 is a separate PlatformIO target. Do not treat it as an ESP-IDF board.
+
+Audit and upgrade:
+
+- `firmware/esp8266/platformio.ini`
+- `firmware/esp8266/src/main.cpp`
+- `firmware/esp8266/README.md`
+- Shared protocol logic and any required ESP8266-specific implementations.
+
+Implement actual supported sensor reading, configuration and telemetry paths.
+
+Respect NodeMCU hardware limitations:
+
+- One external ADC input.
+- Default I²C: SDA GPIO4, SCL GPIO5.
+- Limited usable GPIOs.
+- Limited UART resources.
+- No BLE.
+- Lower RAM and CPU resources than ESP32-S3.
+
+Support practical combinations of DHT11/DHT22, DS18B20, BME280, SHT3x, AHT20, BH1750, PIR, Reed, and compatible analog sensors where implementation and available pins permit.
+
+Do not claim support for UART-heavy or resource-intensive drivers unless they are actually implemented and tested.
+
+ESP8266 must receive its own accurate driver compatibility manifest and supported-model list.
+
+## 7. Upgrade Firmware Manifest & Compatibility System
+
+Update:
+
+- `firmware/scripts/verify_firmware_image.py`
+- Firmware Kconfig definitions.
+- Firmware manifest generation and verification.
+- TypeScript manifest validation.
+- Worker compatibility APIs.
+- Admin firmware release and compatibility UI.
+- Relevant database driver/measurement definitions.
+
+Keep the TypeScript registry and Python manifest generator synchronized.
+
+Every firmware release must accurately report its compiled physical drivers and supported measurements.
+
+Compatibility must be based on:
+
+1. Actual board hardware capabilities.
+2. Driver implementation availability.
+3. Compiled firmware drivers.
+4. Driver/model compatibility.
+5. Required pin and peripheral resources.
+
+Do not mark a driver firmware-supported just because its TypeScript catalog entry exists.
+
+Keep planned, implemented-unverified and bench-verified statuses distinct. Only mark hardware as bench-verified after actual physical testing.
+
+Ensure firmware updates correctly unlock newly implemented drivers without breaking existing installed configurations.
+
+## 8. Database, Worker & Backward Compatibility
+
+Inspect existing sensor tables, APIs, telemetry contracts and automation references before modifying the data model.
+
+Design a backward-compatible representation of physical sensor instances and their measurement entities.
+
+Prefer a physical sensor identity with shared hardware configuration and multiple associated measurement entities.
+
+Preserve existing sensor records through safe migrations and backfills.
+
+Maintain compatibility with existing `sensor_type`, sensor IDs, automation rules, telemetry history and existing devices.
+
+Do not delete or reset user sensor configurations.
+
+Update Worker/API validation so all resource conflicts are enforced server-side.
+
+Ensure MQTT and cloud synchronization continue using the existing lightweight configuration and telemetry architecture.
+
+Do not introduce unnecessary polling, database writes, MQTT messages or background synchronization.
+
+## 9. Upgrade Wiring Diagrams & Hardware Illustrations
+
+Upgrade:
+
+- `packages/shared/src/wire-diagram.ts`
+- `packages/shared/src/circuit-design.ts`
+- `apps/web/src/components/hardware/WireDiagramModal.tsx`
+- `apps/web/src/components/hardware/WireDiagramCanvas.tsx`
+- Related sensor and controller wiring previews.
+
+The wiring diagram must be generated from the selected physical driver, its actual interface requirements, configured pins and the selected Board Library profile.
+
+Display every required connection with correct labels and roles.
+
+Examples:
+
+**BME280 / SHT31**
+- VCC
+- GND
+- SDA
+- SCL
+- I²C bus address
+- Shared bus connections
+
+**LD2410**
+- VCC
+- GND
+- TX
+- RX
+
+**PIR**
+- VCC
+- GND
+- OUT
+
+**DS18B20**
+- VCC
+- GND
+- DATA
+- Required pull-up guidance.
+
+**INA219**
+- VCC
+- GND
+- SDA
+- SCL
+- Voltage/current measurement terminals.
+
+Show shared buses clearly when multiple sensors use the same pins.
+
+Display the actual board GPIO numbers, board header labels, signal direction and connection requirements.
+
+Use driver-specific wiring definitions, not generic diagrams reused across incompatible sensor models.
+
+Respect the existing wiring truthfulness rules:
+- Never invent board pinouts.
+- Never invent operating voltages or current ratings.
+- Never choose undocumented power rails.
+- Clearly distinguish configured logical connections from physically verified connections.
+- Show warnings for voltage-level mismatches, required external components and missing documentation where applicable.
+
+Improve the diagram's readability, zoom, scaling, labels, connection routing, mobile layout and board preview.
+
+## 10. Full Testing & Documentation
+
+Add or update tests for:
+
+- Every new driver and supported model.
+- Measurement-to-driver mappings.
+- Multi-measurement physical sensors.
+- Board-specific hardware compatibility.
+- GPIO conflict detection.
+- I²C bus sharing and duplicate addresses.
+- UART and SPI resource conflicts.
+- ADC channel limits.
+- 1-Wire sharing.
+- ESP8266-specific restrictions.
+- Firmware manifest parity.
+- Configuration migration and backward compatibility.
+- MQTT telemetry and local automations.
+- Multi-pin wiring diagrams and missing board documentation.
+
+Run:
+- Shared package tests.
+- Web tests.
+- Worker tests.
+- TypeScript typecheck and lint.
+- Firmware host C tests.
+- All relevant ESP-IDF board-overlay builds.
+- ESP8266 PlatformIO compilation and tests.
+- Firmware manifest and schema verification.
+- GitHub Actions.
+
+Update `README.md`, `docs/MULTI_BOARD_FIRMWARE_AUDIT.md`, `docs/BOARD_LIBRARY_WORKFLOWS.md`, `firmware/esp8266/README.md` and relevant firmware documentation.
+
+## Final Requirements
+
+- Preserve all currently working sensors and hardware configurations.
+- Extend existing shared architecture instead of duplicating it.
+- Keep existing APIs and stored configurations backward-compatible.
+- Do not advertise incomplete drivers as supported.
+- Do not add unnecessary dependencies.
+- Keep firmware, Worker, Supabase and EMQX resource consumption low.
+- Do not weaken security, pin validation or hardware safety checks.
+- Do not modify unrelated features or redesign unrelated UI.
+
+Work on a feature branch based on the latest `main`. Do not overwrite existing user changes or push unverified changes directly to `main`.
+
+**Final deliverable:** Working sensor catalog expansion, unified driver architecture, board-aware resource allocation, updated ESP32 and ESP8266 firmware, upgraded wiring diagrams, database/API compatibility, comprehensive tests and updated documentation. Provide a report showing implemented drivers, board compatibility, tests passed, hardware verification status and remaining limitations.
