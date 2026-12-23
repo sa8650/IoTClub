@@ -1,0 +1,113 @@
+@import "tailwindcss";
+@import "@fontsource-variable/ibm-plex-sans/standard.css";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "@fontsource/ibm-plex-mono/500.css";
+
+/* Only the taka sign, cut from Noto Sans Bengali (SIL Open Font License). Many desktops have no font with it. */
+@font-face {
+  font-family: "Taka";
+  src: url("./assets/taka.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: block;
+  unicode-range: U+09F3;
+}
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  color-scheme: light;
+  --canvas: #f3f6f4;
+  --surface: #ffffff;
+  --sunken: #e9eeeb;
+  --ink: #13201b;
+  --muted: #55655e;
+  --line: #d7dfdb;
+  --line-strong: #b4c1bb;
+  --brand: #0b6b50;
+  --brand-hover: #085641;
+  --brand-ink: #ffffff;
+  --brand-soft: #dff0e9;
+  --copper: #a5461a;
+  --copper-soft: #fae7dc;
+  --danger: #b3261e;
+  --danger-soft: #fbe4e2;
+  --warn: #7a5200;
+  --warn-soft: #fbeecb;
+  --star: #b9770e;
+}
+.dark {
+  color-scheme: dark;
+  --canvas: #0d1412;
+  --surface: #141d1a;
+  --sunken: #1b2623;
+  --ink: #e4ece9;
+  --muted: #96a69f;
+  --line: #263530;
+  --line-strong: #40544d;
+  --brand: #4cc9a0;
+  --brand-hover: #6ed6b4;
+  --brand-ink: #05231a;
+  --brand-soft: #12332a;
+  --copper: #ee9c6c;
+  --copper-soft: #3a2417;
+  --danger: #ff8d85;
+  --danger-soft: #3d1b19;
+  --warn: #ecc25a;
+  --warn-soft: #362a0e;
+  --star: #ecb64b;
+}
+
+@theme inline {
+  --font-sans: "Taka", "IBM Plex Sans Variable", "IBM Plex Sans", system-ui, sans-serif;
+  --font-mono: "Taka", "IBM Plex Mono", ui-monospace, monospace;
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-sunken: var(--sunken);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-brand: var(--brand);
+  --color-brand-hover: var(--brand-hover);
+  --color-brand-ink: var(--brand-ink);
+  --color-brand-soft: var(--brand-soft);
+  --color-copper: var(--copper);
+  --color-copper-soft: var(--copper-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-star: var(--star);
+  --radius-ctl: 6px;
+  --radius-box: 10px;
+}
+
+@layer base {
+  * { @apply border-line; }
+  html { @apply bg-canvas text-ink; scroll-padding-top: 9rem; -webkit-text-size-adjust: 100%; }
+  body { @apply font-sans text-[15px] leading-relaxed antialiased; font-variant-numeric: tabular-nums; }
+  h1, h2, h3 { @apply font-semibold leading-tight tracking-[-0.01em]; text-wrap: balance; }
+  :focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+  button, summary, [role="button"] { cursor: pointer; }
+  button:disabled { cursor: not-allowed; }
+  ::selection { background: var(--brand-soft); }
+  dialog { color: inherit; }
+  dialog::backdrop { background: rgb(8 16 13 / 0.55); }
+}
+
+@utility ctl {
+  @apply w-full rounded-ctl border border-line-strong bg-surface px-3 text-ink placeholder:text-muted/70 focus:border-brand focus:outline-2 focus:outline-offset-0 focus:outline-brand/30 disabled:bg-sunken disabled:text-muted;
+  &[aria-invalid="true"] { border-color: var(--danger); }
+}
+@utility box { @apply rounded-box border bg-surface; }
+@utility no-bar { scrollbar-width: none; &::-webkit-scrollbar { display: none; } }
+@utility page { @apply mx-auto w-full max-w-[1240px] px-4 sm:px-6; }
+
+@keyframes drop { from { opacity: 0; transform: translateY(8px); } }
+@keyframes slide { from { transform: translateX(-100%); } }
+@media (prefers-reduced-motion: no-preference) {
+  .enter { animation: drop 160ms ease-out; }
+  .enter-left { animation: slide 180ms ease-out; }
+}
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; } }
+@media print { .no-print { display: none !important; } body { background: #fff; } }
