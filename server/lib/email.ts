@@ -1,4 +1,4 @@
-import { baseUrl, brevoReady, isProduction, type Ctx } from "../env";
+import { isProduction, siteOrigin, type Ctx } from "../env";
 import { newId } from "./crypto";
 import { getSettings } from "./settings";
 
@@ -81,6 +81,11 @@ export const templates = {
     lines: [line],
     action: { label: "Open your store", path: "/seller/verification" },
   }),
+  test: (sender: string): Template => ({
+    subject: "Test email",
+    heading: "Email delivery works",
+    lines: [`This test was sent from ${sender}.`, "Customers and sellers will receive their codes and order updates from this address."],
+  }),
   ticketReply: (number: string, line: string, path: string): Template => ({
     subject: `Update on support request ${number}`,
     heading: "Your support request was updated",
@@ -89,41 +94,92 @@ export const templates = {
   }),
 };
 
-/** Sends through Brevo. Never throws; the outcome is recorded without the code or full address. */
-export async function sendEmail(c: Ctx, to: string, name: string, templateName: keyof typeof templates, template: Template): Promise<boolean> {
-  const { db } = c.var;
-  const settings = await getSettings(db);
-  const log = (status: "sent" | "failed" | "not_configured", detail = "") =>
-    db.run("INSERT INTO email_log (id, template, recipient_masked, status, detail, created_at) VALUES (?,?,?,?,?,?)", newId("eml"), templateName, maskEmail(to), status, detail.slice(0, 200), Date.now());
+const BREVO = "https://api.brevo.com/v3";
+const apiKey = (c: Ctx): string => c.env.BREVO_API_KEY?.trim() ?? "";
 
-  if (!brevoReady(c.env)) {
+/** What is still missing before email can be sent, or null when it is configured. */
+export async function emailGap(c: Ctx): Promise<"key" | "sender" | null> {
+  if (!apiKey(c)) return "key";
+  return (await getSettings(c.var.db)).email.senderEmail ? null : "sender";
+}
+const GAPS = {
+  key: "BREVO_API_KEY is missing. Add it as a secret in Cloudflare Pages and deploy again.",
+  sender: "No sender address is set. Add one in Admin, Settings, Email configuration.",
+};
+
+const callBrevo = (c: Ctx, path: string, body?: unknown): Promise<Response> =>
+  fetch(BREVO + path, {
+    method: body ? "POST" : "GET",
+    headers: { "api-key": apiKey(c), accept: "application/json", ...(body ? { "content-type": "application/json" } : {}) },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+    signal: AbortSignal.timeout(10_000),
+  });
+
+/** Turns a refusal into something an administrator can act on. Brevo's own text is not repeated, as it can hold addresses. */
+async function refusal(res: Response): Promise<string> {
+  const { code = "", message = "" } = (await res.json().catch(() => ({}))) as { code?: string; message?: string };
+  if (/\bIP\b/.test(message)) return "Brevo blocked this site's IP address. In Brevo, open Settings, Security, Authorized IPs and deactivate blocking for API keys. Cloudflare has no fixed address to allow.";
+  if (res.status === 401) return "Brevo did not accept the API key. Create a new API key in Brevo, save it in Cloudflare as BREVO_API_KEY and deploy again.";
+  if (res.status === 402 || /credits/i.test(code)) return "The Brevo account has no emails left. The free plan has a daily limit.";
+  if (res.status === 403 || ["permission_denied", "account_under_validation"].includes(code)) return "Brevo has not activated sending for this account. Sign in to Brevo and look for a message there.";
+  if (/sender/i.test(message)) return "Brevo does not accept the sender address. Verify it in Brevo under Senders, Domains, IPs.";
+  return `Brevo refused the request (${res.status}${/^[\w-]{1,40}$/.test(code) ? `, ${code}` : ""}).`;
+}
+const UNREACHABLE = "Brevo could not be reached. Try again in a few minutes.";
+
+export interface EmailStatus { provider: "ready" | "missing" | "problem"; sender: "ready" | "missing" | "unverified" | "unknown"; message: string }
+
+/** Asks Brevo whether the key works and the sender is verified. Brevo accepts mail from unverified senders and drops it later, so sending alone proves little. */
+export async function checkEmail(c: Ctx): Promise<EmailStatus> {
+  const { senderEmail } = (await getSettings(c.var.db)).email;
+  const unchecked = senderEmail ? "unknown" : "missing";
+  if (!apiKey(c)) return { provider: "missing", sender: unchecked, message: GAPS.key };
+  try {
+    const [senders, domains] = await Promise.all([callBrevo(c, "/senders"), callBrevo(c, "/senders/domains")]);
+    const known = domains.ok ? (((await domains.json()) as { domains?: { domain_name: string; authenticated: boolean }[] }).domains ?? []) : (await domains.body?.cancel(), null);
+    if (!senders.ok) return { provider: "problem", sender: unchecked, message: await refusal(senders) };
+    const list = ((await senders.json()) as { senders?: { email: string; active: boolean }[] }).senders ?? [];
+    if (!senderEmail) return { provider: "ready", sender: "missing", message: GAPS.sender };
+    // Every address of an authenticated domain may send, listed or not.
+    const authenticated = known?.some((d) => d.authenticated && d.domain_name.toLowerCase() === senderEmail.split("@")[1]);
+    if (authenticated) return { provider: "ready", sender: "ready", message: "Email is ready." };
+    if (list.some((s) => s.active && s.email.toLowerCase() === senderEmail)) return { provider: "ready", sender: "ready", message: known ? "Emails are sent, but Brevo replaces this address with one of its own until you authenticate your domain in Brevo." : "Email is ready." };
+    if (!known) return { provider: "ready", sender: "unknown", message: "Brevo does not list this sender address. Send a test email and check that it arrives." };
+    return { provider: "ready", sender: "unverified", message: `${senderEmail} is not verified in Brevo, so emails would not arrive. Verify it in Brevo under Senders, Domains, IPs, then check again.` };
+  } catch {
+    return { provider: "problem", sender: unchecked, message: UNREACHABLE };
+  }
+}
+
+/** Sends through Brevo. Never throws; returns the problem, or null when sent. The outcome is recorded without the code or full address. */
+export async function sendEmail(c: Ctx, to: string, name: string, templateName: keyof typeof templates, template: Template): Promise<string | null> {
+  const { db } = c.var;
+  const { site, email } = await getSettings(db);
+  const done = async (status: "sent" | "failed" | "not_configured", problem: string | null, detail = problem ?? "") => {
+    await db.run("INSERT INTO email_log (id, template, recipient_masked, status, detail, created_at) VALUES (?,?,?,?,?,?)", newId("eml"), templateName, maskEmail(to), status, detail.slice(0, 250), Date.now());
+    return problem;
+  };
+  const gap = await emailGap(c);
+  if (gap) {
     // Development without Brevo: the code goes to the server console only.
     if (!isProduction(c.env) && template.code) {
       console.log(`[development email] ${templateName} for ${maskEmail(to)}: code ${template.code}`);
-      await log("not_configured", "Printed to the development console");
-      return true;
+      return done("not_configured", null, "Printed to the development console");
     }
-    await log("not_configured", "BREVO_API_KEY or BREVO_SENDER_EMAIL is missing");
-    return false;
+    return done("not_configured", GAPS[gap]);
   }
-  const { html, text } = render(template, settings.site.siteName, baseUrl(c.env, c.req.url));
+  const { html, text } = render(template, site.siteName, siteOrigin(c));
   try {
-    const res = await fetch("https://api.brevo.com/v3/smtp/email", {
-      method: "POST",
-      headers: { "api-key": c.env.BREVO_API_KEY!.trim(), "content-type": "application/json", accept: "application/json" },
-      body: JSON.stringify({
-        sender: { name: c.env.BREVO_SENDER_NAME?.trim() || settings.site.siteName, email: c.env.BREVO_SENDER_EMAIL!.trim() },
-        to: [{ email: to, name: name.slice(0, 70) }],
-        subject: template.subject, htmlContent: html, textContent: text, tags: [templateName],
-      }),
-      signal: AbortSignal.timeout(10_000),
+    const res = await callBrevo(c, "/smtp/email", {
+      sender: { name: email.senderName || site.siteName, email: email.senderEmail },
+      to: [{ email: to, name: name.slice(0, 70) }],
+      subject: template.subject, htmlContent: html, textContent: text, tags: [templateName],
     });
+    if (!res.ok) return done("failed", await refusal(res));
     await res.body?.cancel();
-    await log(res.ok ? "sent" : "failed", res.ok ? "" : `Brevo answered ${res.status}`);
-    return res.ok;
+    return done("sent", null);
   } catch {
-    await log("failed", "Brevo could not be reached");
-    return false;
+    return done("failed", UNREACHABLE);
   }
 }
 

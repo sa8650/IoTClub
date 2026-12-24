@@ -23,8 +23,8 @@ export async function issueOtp(c: Ctx, user: { id: string; email: string; full_n
     ),
   ]);
   const template = purpose === "verify_email" ? "verifyEmail" : "resetPassword";
-  const sent = await sendEmail(c, user.email, user.full_name, template, templates[template](user.full_name, code, OTP_MINUTES));
-  if (!sent) throw notConfigured("We could not send the email just now. Try again shortly or contact support.");
+  const problem = await sendEmail(c, user.email, user.full_name, template, templates[template](user.full_name, code, OTP_MINUTES));
+  if (problem) throw notConfigured("We could not send the email just now. Try again shortly or contact support.");
 }
 
 /** Counts the attempt before comparing, so parallel guesses cannot exceed the limit. Codes work once. */

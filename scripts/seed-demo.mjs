@@ -34,7 +34,7 @@ globalThis.fetch = async (input, init) => {
   mails.push({ to: body.to[0].email, subject: body.subject });
   return new Response("{}", { status: 201 });
 };
-const env = { ...proxy.env, PRODUCT_MEDIA: proxy.env.PRODUCT_MEDIA, DB: proxy.env.DB, ASSETS: { fetch: async () => new Response("") }, APP_ENVIRONMENT: "development", APP_BASE_URL: ORIGIN, BREVO_API_KEY: "seed", BREVO_SENDER_EMAIL: "demo@demo.test" };
+const env = { ...proxy.env, STORAGE: proxy.env.STORAGE, DB: proxy.env.DB, ASSETS: { fetch: async () => new Response("") }, APP_ENVIRONMENT: "development", BREVO_API_KEY: "seed" };
 
 // The clock walks through the last four weeks so that charts, scores and "new" labels look real.
 const RealDate = Date;
@@ -114,9 +114,10 @@ async function apply(client, s) {
 
 try {
   console.log("Accounts and stores");
-  const admin = await signUp("admin@demo.test", "Demo Admin");
-  await admin.post("/auth/admin-setup", { token: proxy.env.ADMIN_SETUP_TOKEN });
+  const admin = Object.assign(new Client(), { email: "admin@demo.test" });
+  await admin.post("/auth/admin-setup", { token: proxy.env.ADMIN_SETUP_TOKEN, fullName: "Demo Admin", email: "admin@demo.test", password: PASSWORD });
   await admin.refresh();
+  await admin.put("/admin/settings/email", { senderEmail: "demo@demo.test", senderName: "" });
   await admin.put("/admin/settings/site", { siteName: "IoTClub", tagline: "Electronics marketplace for makers and engineers", supportEmail: "help@demo.test", supportPhone: "01700000000", officeAddress: "Dhaka, Bangladesh", requireProductReview: false, allowGuestCheckout: true, allowSellerApplications: true, maintenanceMessage: "" });
 
   const shops = [];

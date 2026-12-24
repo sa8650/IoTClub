@@ -4,11 +4,37 @@
 Browser ── Cloudflare Pages ──┬─ /assets, /icons, sw.js      static files
                               └─ functions/[[path]].ts       server/app.ts (Hono)
                                     ├─ /api/*                JSON
-                                    ├─ /media/*              public photos from PRODUCT_MEDIA
+                                    ├─ /media/*              public photos from the bucket
                                     └─ every other address   app shell with title, share data and JSON-LD
 ```
 
 Unknown addresses return a real 404 with the app shell.
+
+## Storage
+
+There is one D1 database (`DB`) and one R2 bucket (`STORAGE`), both named in `wrangler.toml`. The first part of a file's key decides who may read it:
+
+| Folder | Contents | Who can read it |
+| --- | --- | --- |
+| `product`, `store`, `review`, `banner`, `brand` | Photos | Everyone, at `/media/` |
+| `kyc` | Identity documents, encrypted | Staff with the identity permission; every view is logged |
+| `delivery_proof`, `evidence` | Payment, delivery, return and support files | The people in that order, return or conversation, and staff who handle it |
+
+`servePublicMedia` in `server/lib/media.ts` lists the public folders. Every other folder, also a new one, is private. The bucket itself has no public address.
+
+## Settings and secrets
+
+`platform_settings` holds one JSON value per group: site, email, seo, policy and ranking. Defaults are in `shared/settings.ts`, so a new setting needs no migration. Instances cache settings for up to 15 seconds.
+
+Secrets are never settings. `SESSION_SECRET` keys the hashes of sessions and codes. The key for identity data is derived from it separately with HKDF. A site that ran an earlier version with its own `NID_ENCRYPTION_KEY` must keep that secret: it is only used to read data that was stored with it.
+
+The site takes its own address from each request, so links and share data are right on every domain.
+
+## Deployment
+
+`.github/workflows/deploy.yml` checks the Cloudflare setup (`scripts/check-deploy.mjs`), builds, tests, applies migrations and deploys, in this order. It refuses to run while Cloudflare also deploys `main` by itself, because such a deployment would not wait for the migrations.
+
+A migration runs while the previous version is still live. Add columns and tables first, and remove old ones in a later release.
 
 ## Rules worth knowing before you change something
 
@@ -32,7 +58,7 @@ Unknown addresses return a real 404 with the app shell.
 | Sessions | Random token, stored only as a keyed hash, 14 days, can be ended per device |
 | Forged requests | Same-origin check, custom header and a token tied to the session |
 | Codes and sign-in | Attempt limits per address and per account; answers do not reveal whether an account exists |
-| Identity data | AES-256-GCM, tied to the store and the field |
+| Identity data | AES-256-GCM with its own derived key, tied to the store and the field |
 | Uploads | Type read from the file contents, SVG refused, private files served only after a check |
 | Page | Strict content security policy: no inline scripts and no other origins |
 

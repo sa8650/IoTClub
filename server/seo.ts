@@ -1,6 +1,6 @@
 import { CONDITION_LABEL, formatMoney, type Condition } from "../shared/domain";
 import { DEFAULT_SETTINGS, type AllSettings } from "../shared/settings";
-import { baseUrl, isProduction, type Ctx } from "./env";
+import { isProduction, siteOrigin, type Ctx } from "./env";
 import { mediaUrl } from "./lib/media";
 import { getSettings } from "./lib/settings";
 
@@ -104,7 +104,7 @@ export async function renderPage(c: Ctx): Promise<Response> {
   const shell = await c.env.ASSETS.fetch(new Request(new URL("/", url), { headers: { accept: "text/html" } }));
   let settings = DEFAULT_SETTINGS;
   let meta: Meta = { title: settings.site.siteName, description: settings.seo.homeDescription, path, index: false, status: 200, jsonLd: [] };
-  const origin = baseUrl(c.env, c.req.url);
+  const origin = siteOrigin(c);
   try {
     settings = await getSettings(c.var.db);
     meta = await describe(c, path, settings, origin);
@@ -125,7 +125,7 @@ export async function renderPage(c: Ctx): Promise<Response> {
 export async function robots(c: Ctx): Promise<Response> {
   const { seo } = await getSettings(c.var.db);
   const body = seo.allowIndexing && isProduction(c.env)
-    ? `User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /account\nDisallow: /seller\nDisallow: /admin\nDisallow: /cart\nDisallow: /checkout\nDisallow: /orders\nDisallow: /search\n\nSitemap: ${baseUrl(c.env, c.req.url)}/sitemap.xml\n`
+    ? `User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /account\nDisallow: /seller\nDisallow: /admin\nDisallow: /cart\nDisallow: /checkout\nDisallow: /orders\nDisallow: /search\n\nSitemap: ${siteOrigin(c)}/sitemap.xml\n`
     : "User-agent: *\nDisallow: /\n";
   return new Response(body, { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=3600" } });
 }
@@ -133,7 +133,7 @@ export async function robots(c: Ctx): Promise<Response> {
 const CHUNK = 5000;
 export async function sitemap(c: Ctx, part: string | null): Promise<Response> {
   const { db } = c.var;
-  const origin = baseUrl(c.env, c.req.url);
+  const origin = siteOrigin(c);
   const xml = (body: string) => new Response(`<?xml version="1.0" encoding="UTF-8"?>\n${body}`, { headers: { "content-type": "application/xml; charset=utf-8", "cache-control": "public, max-age=3600" } });
   const day = (ms: number | null) => (ms ? `<lastmod>${new Date(ms).toISOString().slice(0, 10)}</lastmod>` : "");
   const live = "FROM products p JOIN seller_stores s ON s.id = p.store_id WHERE p.status = 'published' AND s.status = 'approved'";

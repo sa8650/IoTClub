@@ -63,7 +63,7 @@ api.get("/setup-status", async (c) => {
     admins = (await new Db(c.env.DB).one<{ n: number }>("SELECT COUNT(*) n FROM admin_members WHERE role_id = 'role_super_admin'"))?.n ?? 0;
   } catch { /* not bound or not migrated */ }
   if (admins) return c.json({ complete: true, migrated: true, config: [] });
-  return c.json({ complete: false, migrated: admins !== null, config: inspectConfig(c.env) });
+  return c.json({ complete: false, migrated: admins !== null, config: inspectConfig(c.env, false) });
 });
 
 api.route("/auth", auth);
@@ -82,7 +82,7 @@ api.onError((err, c) => fail(c, err));
 
 export const app = new Hono<AppEnv>();
 app.route("/", api);
-app.get("/media/*", (c) => servePublicMedia(c.env, c.req.raw, decodeURIComponent(c.req.path.slice("/media/".length))));
+app.get("/media/*", (c) => servePublicMedia(c.env, c.req.raw, c.req.path.slice("/media/".length)));
 app.get("/robots.txt", async (c) => { await prepare(c); return robots(c); });
 app.get("/sitemap.xml", async (c) => { await prepare(c); return sitemap(c, null); });
 app.get("/sitemaps/:part", async (c) => { await prepare(c); return sitemap(c, c.req.param("part")); });

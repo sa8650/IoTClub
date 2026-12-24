@@ -78,7 +78,6 @@ export const csrfGuard: MiddlewareHandler<AppEnv> = async (c, next) => {
   if (origin) {
     const allowed = new Set([new URL(c.req.url).host, c.req.header("host")]);
     if (!isProduction(c.env)) allowed.add(c.req.header("x-forwarded-host"));
-    if (c.env.APP_BASE_URL) try { allowed.add(new URL(c.env.APP_BASE_URL).host); } catch { /* reported on the setup page */ }
     let host = "";
     try { host = new URL(origin).host; } catch { /* opaque origin */ }
     if (!allowed.has(host)) throw new AppError(403, "CSRF", "This request came from another website and was blocked.");

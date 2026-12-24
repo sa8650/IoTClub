@@ -106,10 +106,12 @@ export const decoyHash = (env: Bindings): Promise<string> => (decoy ??= hashPass
 
 // ------------------------------------------------------------ identity data
 
+/** Derived from SESSION_SECRET with its own label, so it shares nothing with the session and code hashes. */
 async function identityKey(env: Bindings): Promise<CryptoKey> {
-  const raw = decodeEncryptionKey(env.NID_ENCRYPTION_KEY);
-  if (!raw) throw notConfigured("Seller verification is unavailable until NID_ENCRYPTION_KEY is configured.");
-  return crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
+  const secret = env.SESSION_SECRET?.trim() ?? "";
+  if (secret.length < 32) throw notConfigured("Seller verification is unavailable until SESSION_SECRET is configured.");
+  const base = await crypto.subtle.importKey("raw", enc.encode(secret), "HKDF", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(32), info: enc.encode("iotclub:identity-data:v1") }, base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
 }
 
 /** AES-256-GCM with a random nonce. `context` is authenticated so ciphertext cannot be moved between records. */
@@ -122,7 +124,16 @@ export async function encryptBytes(env: Bindings, data: Uint8Array<ArrayBuffer>,
   return out;
 }
 export async function decryptBytes(env: Bindings, data: Uint8Array<ArrayBuffer>, context: string): Promise<ArrayBuffer> {
-  return crypto.subtle.decrypt({ name: "AES-GCM", iv: data.slice(0, 12), additionalData: enc.encode(context) }, await identityKey(env), data.slice(12));
+  const open = (key: CryptoKey) => crypto.subtle.decrypt({ name: "AES-GCM", iv: data.slice(0, 12), additionalData: enc.encode(context) }, key, data.slice(12));
+  try {
+    return await open(await identityKey(env));
+  } catch (err) {
+    if (err instanceof AppError) throw err;
+    // GCM rejects a wrong key, so trying the key of an earlier version is safe.
+    const earlier = decodeEncryptionKey(env.NID_ENCRYPTION_KEY);
+    if (earlier) try { return await open(await crypto.subtle.importKey("raw", earlier, "AES-GCM", false, ["decrypt"])); } catch { /* reported below */ }
+    throw new AppError(503, "IDENTITY_KEY", "Saved identity details cannot be opened because the secret that protects them changed. Put the earlier SESSION_SECRET back, or NID_ENCRYPTION_KEY if this site used one.");
+  }
 }
 export async function encryptText(env: Bindings, value: string, context: string): Promise<string> {
   return `v1.${toB64(await encryptBytes(env, enc.encode(value), context))}`;

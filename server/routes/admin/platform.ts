@@ -1,10 +1,10 @@
 import { Hono } from "hono";
 import { PERMISSIONS } from "../../../shared/domain";
-import { DEFAULT_SETTINGS, type PolicySettings, type SeoSettings, type SiteSettings } from "../../../shared/settings";
+import { DEFAULT_SETTINGS, type AllSettings } from "../../../shared/settings";
 import { inspectConfig, type AppEnv, type Ctx } from "../../env";
 import { newId } from "../../lib/crypto";
 import { likeTerm, paged, readPage } from "../../lib/db";
-import { sendEmail } from "../../lib/email";
+import { checkEmail, emailGap, sendEmail, templates } from "../../lib/email";
 import { badRequest, conflict, forbidden, isConstraintError, notFound } from "../../lib/errors";
 import { auditStmt } from "../../lib/notify";
 import { limit } from "../../lib/ratelimit";
@@ -32,38 +32,31 @@ platform.get("/overview", async (c) => {
     c.var.db.stmt("SELECT s.id, s.name, s.slug, COUNT(o.id) orders, COALESCE(SUM(CASE WHEN o.status NOT IN ('cancelled', 'returned') THEN o.total_minor END), 0) value, r.score FROM seller_stores s JOIN orders o ON o.store_id = s.id AND o.created_at >= ? LEFT JOIN seller_rankings r ON r.store_id = s.id GROUP BY s.id ORDER BY value DESC LIMIT 6", month),
   );
   const byDay = new Map(series.map((s) => [s.day, s]));
-  return c.json({ counts: counts[0], series: Array.from({ length: 30 }, (_, i) => ({ day: (first + i) * 86_400_000, orders: byDay.get(first + i)?.orders ?? 0, value: byDay.get(first + i)?.value ?? 0 })), recent, top });
+  return c.json({ emailReady: !(await emailGap(c)), counts: counts[0], series: Array.from({ length: 30 }, (_, i) => ({ day: (first + i) * 86_400_000, orders: byDay.get(first + i)?.orders ?? 0, value: byDay.get(first + i)?.value ?? 0 })), recent, top });
 });
 
 // ------------------------------------------------------------ setup status
 
 platform.get("/setup", async (c) => {
   requirePermission(c, "overview.view");
-  const reach = async (work: () => Promise<unknown>) => { try { await work(); return true; } catch { return false; } };
-  const [media, documents] = await Promise.all([reach(() => c.env.PRODUCT_MEDIA.head("setup-check")), reach(() => c.env.PRIVATE_DOCUMENTS.head("setup-check"))]);
+  const storage = await c.env.STORAGE.head("setup-check").then(() => true, () => false);
   const [counts, job, emails] = await c.var.db.many<[Record<string, number>, { last_run_at: number; detail: string }, { status: string; n: number; last: number }]>(
     c.var.db.stmt("SELECT (SELECT COUNT(*) FROM sqlite_master WHERE type = 'table') tables, (SELECT COUNT(*) FROM categories) categories, (SELECT COUNT(*) FROM admin_members WHERE role_id = 'role_super_admin') superAdmins, (SELECT COUNT(*) FROM homepage_banners WHERE is_active = 1) banners"),
     c.var.db.stmt("SELECT last_run_at, detail FROM job_runs WHERE job = 'maintenance'"), c.var.db.stmt("SELECT status, COUNT(*) n, MAX(created_at) last FROM email_log WHERE created_at > ? GROUP BY status", Date.now() - 7 * 86_400_000),
   );
-  const { site } = await getSettings(c.var.db);
+  const { site, email: sender } = await getSettings(c.var.db, true);
   return c.json({
-    config: inspectConfig(c.env),
+    config: inspectConfig(c.env, (counts[0]?.superAdmins ?? 0) > 0),
     services: [
       { name: "D1 database", ok: (counts[0]?.categories ?? 0) > 0, detail: counts[0]?.categories ? "Migrations and reference data are applied." : "Reference data is missing. Apply the migrations." },
-      { name: "Public media bucket", ok: media, detail: media ? "Reachable." : "Could not be reached." }, { name: "Private documents bucket", ok: documents, detail: documents ? "Reachable." : "Could not be reached." },
+      { name: "R2 storage", ok: storage, detail: storage ? "Reachable." : "Could not be reached." },
     ],
     checklist: [
-      { label: "At least two super administrators", done: (counts[0]?.superAdmins ?? 0) >= 2, link: "/admin/security" }, { label: "Support email is set", done: Boolean(site.supportEmail), link: "/admin/settings" }, { label: "A homepage banner is active", done: (counts[0]?.banners ?? 0) > 0, link: "/admin/banners" },
+      { label: "Email sender is set", done: Boolean(sender.senderEmail), link: "/admin/settings" }, { label: "At least two super administrators", done: (counts[0]?.superAdmins ?? 0) >= 2, link: "/admin/security" }, { label: "Support email is set", done: Boolean(site.supportEmail), link: "/admin/settings" }, { label: "A homepage banner is active", done: (counts[0]?.banners ?? 0) > 0, link: "/admin/banners" },
+      { label: "ADMIN_SETUP_TOKEN is removed from the Cloudflare secrets", done: !c.env.ADMIN_SETUP_TOKEN, link: "" },
     ],
     maintenance: job[0] ? { lastRunAt: job[0].last_run_at, detail: job[0].detail } : null, emails,
   });
-});
-platform.post("/setup/test-email", async (c) => {
-  const user = requirePermission(c, "settings.manage");
-  await limit(c, "otp_send", `test:${user.id}`);
-  const sent = await sendEmail(c, user.email, user.fullName, "orderUpdate", { subject: "Test email", heading: "Email delivery works", lines: ["This test was sent from the Setup Status page."] });
-  if (!sent) throw badRequest("The email could not be sent. Check the Brevo key and the verified sender, then see the email log.", "EMAIL_FAILED");
-  return c.json({ ok: true });
 });
 platform.post("/setup/maintenance", async (c) => {
   requirePermission(c, "settings.manage");
@@ -77,11 +70,12 @@ platform.post("/setup/maintenance", async (c) => {
 
 platform.get("/settings", async (c) => {
   requirePermission(c, "settings.manage");
-  const { site, seo, policy } = await getSettings(c.var.db);
-  return c.json({ site, seo, policy, defaults: { site: DEFAULT_SETTINGS.site, seo: DEFAULT_SETTINGS.seo } });
+  const { site, email: sender, seo, policy } = await getSettings(c.var.db, true);
+  return c.json({ site, email: sender, seo, policy, defaults: { site: DEFAULT_SETTINGS.site, seo: DEFAULT_SETTINGS.seo } });
 });
 const SETTINGS = {
   site: z.object({ siteName: text("Site name", 2, 40), tagline: optionalText(120), supportEmail: optionalEmail, supportPhone: optionalText(30), officeAddress: optionalText(200), requireProductReview: z.boolean(), allowGuestCheckout: z.boolean(), allowSellerApplications: z.boolean(), maintenanceMessage: optionalText(200) }),
+  email: z.object({ senderEmail: email, senderName: optionalText(70) }),
   seo: z.object({ titleSuffix: text("Title suffix", 1, 40), homeTitle: text("Homepage title", 5, 120), homeDescription: text("Homepage description", 20, 300), socialImageUrl: optionalUrl, allowIndexing: z.boolean() }),
   policy: z.object({ defaultReturnDays: z.number().int().min(0).max(60), maxReturnDays: z.number().int().min(0).max(90), kycRetentionDaysAfterRejection: z.number().int().min(7).max(730), kycRetentionDaysAfterClosure: z.number().int().min(30).max(2555), notificationRetentionDays: z.number().int().min(30).max(730) }),
 } as const;
@@ -90,9 +84,23 @@ platform.put("/settings/:group", async (c) => {
   const group = c.req.param("group") as keyof typeof SETTINGS;
   if (!(group in SETTINGS)) throw notFound("Settings group");
   const body = await readBody(c, SETTINGS[group]);
-  await saveSettings(c.var.db, group, body as Partial<SiteSettings & SeoSettings & PolicySettings>, user.id);
+  await saveSettings(c.var.db, group, body as Partial<AllSettings[typeof group]>, user.id);
   await c.var.db.batch([auditStmt(c, `settings.${group}`, "settings", group, `Changed ${group} settings`, { keys: Object.keys(body) })]);
   return c.json({ ok: true });
+});
+
+platform.get("/settings/email/status", async (c) => {
+  requirePermission(c, "settings.manage");
+  await getSettings(c.var.db, true);
+  return c.json(await checkEmail(c));
+});
+platform.post("/settings/email/test", async (c) => {
+  const user = requirePermission(c, "settings.manage");
+  await limit(c, "post", `test-email:${user.id}`);
+  const { email: sender } = await getSettings(c.var.db, true);
+  const problem = await sendEmail(c, user.email, user.fullName, "test", templates.test(sender.senderEmail));
+  if (problem) throw badRequest(problem, "EMAIL_FAILED");
+  return c.json({ to: user.email });
 });
 
 // ----------------------------------------------------------- notifications

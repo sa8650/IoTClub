@@ -121,11 +121,11 @@ application.post("/application/documents", async (c) => {
   const docId = newId("doc");
   const key = `kyc/${user.storeId}/${randomCode(32).toLowerCase()}`;
   // Encrypted before it leaves the Worker, so the bucket only ever holds ciphertext.
-  await c.env.PRIVATE_DOCUMENTS.put(key, await encryptBytes(c.env, file.bytes, kycContext(user.storeId, docId)), { httpMetadata: { contentType: "application/octet-stream" } });
+  await c.env.STORAGE.put(key, await encryptBytes(c.env, file.bytes, kycContext(user.storeId, docId)), { httpMetadata: { contentType: "application/octet-stream" } });
   const single = kind.data !== "other";
   const old = single ? await c.var.db.all<{ id: string; object_key: string }>("SELECT id, object_key FROM verification_documents WHERE store_id = ? AND kind = ?", user.storeId, kind.data) : [];
   if (!single && (await c.var.db.one<{ n: number }>("SELECT COUNT(*) n FROM verification_documents WHERE store_id = ? AND kind = 'other'", user.storeId))!.n >= 5) {
-    await c.env.PRIVATE_DOCUMENTS.delete(key);
+    await c.env.STORAGE.delete(key);
     throw badRequest("You can add up to 5 extra documents.");
   }
   await c.var.db.batch([
@@ -133,14 +133,14 @@ application.post("/application/documents", async (c) => {
     c.var.db.stmt("INSERT INTO verification_documents (id, store_id, kind, object_key, file_name, mime, byte_size, created_at) VALUES (?,?,?,?,?,?,?,?)", docId, user.storeId, kind.data, key, `${kind.data}.${file.mime.split("/")[1]}`, file.mime, file.bytes.length, Date.now()),
     c.var.db.stmt("UPDATE seller_verifications SET purged_at = NULL, purge_after = NULL, updated_at = ? WHERE store_id = ?", Date.now(), user.storeId),
   ]);
-  if (old.length) await c.env.PRIVATE_DOCUMENTS.delete(old.map((o) => o.object_key));
+  if (old.length) await c.env.STORAGE.delete(old.map((o) => o.object_key));
   return c.json({ id: docId, kind: kind.data }, 201);
 });
 application.delete("/application/documents/:id", async (c) => {
   const user = await editableStore(c);
   const doc = await c.var.db.one<{ object_key: string }>("SELECT object_key FROM verification_documents WHERE id = ? AND store_id = ?", c.req.param("id"), user.storeId);
   if (!doc) throw notFound("Document");
-  await c.env.PRIVATE_DOCUMENTS.delete(doc.object_key);
+  await c.env.STORAGE.delete(doc.object_key);
   await c.var.db.run("DELETE FROM verification_documents WHERE id = ?", c.req.param("id"));
   return c.json({ ok: true });
 });
