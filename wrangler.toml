@@ -15,7 +15,7 @@ PASSWORD_HASH_PROFILE = "free"
 [[d1_databases]]
 binding = "DB"
 database_name = "iotclub"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "bb3a9cbe-d51f-4477-ae92-f3ad8550f512"
 migrations_dir = "migrations"
 
 # The only bucket. Photos and private documents share it; the application decides who may read each file.
