@@ -12,7 +12,7 @@ let nextCheck = 0;
 export async function purgeIdentity(c: Ctx, storeId: string, reason: string, actorId: string | null): Promise<void> {
   const { db } = c.var;
   const docs = await db.all<{ object_key: string }>("SELECT object_key FROM verification_documents WHERE store_id = ?", storeId);
-  if (docs.length) await c.env.PRIVATE_DOCUMENTS.delete(docs.map((d) => d.object_key));
+  if (docs.length) await c.env.STORAGE.delete(docs.map((d) => d.object_key));
   const now = Date.now();
   await db.batch([
     db.stmt("DELETE FROM verification_documents WHERE store_id = ?", storeId),

@@ -14,8 +14,9 @@ function merge<T extends object>(base: T, override: unknown): T {
   return out as T;
 }
 
-export async function getSettings(db: Db): Promise<AllSettings> {
-  if (cache && cache.expires > Date.now()) return cache.value;
+/** Cached for a few seconds. Pass fresh to see a change that another instance of the site just saved. */
+export async function getSettings(db: Db, fresh = false): Promise<AllSettings> {
+  if (!fresh && cache && cache.expires > Date.now()) return cache.value;
   const rows = await db.all<{ key: string; value: string }>("SELECT key, value FROM platform_settings");
   const stored = Object.fromEntries(rows.map((r) => [r.key, JSON.parse(r.value) as unknown]));
   const value = merge(DEFAULT_SETTINGS, stored);
@@ -24,7 +25,7 @@ export async function getSettings(db: Db): Promise<AllSettings> {
 }
 
 export async function saveSettings<K extends keyof AllSettings>(db: Db, key: K, patch: Partial<AllSettings[K]>, actorId: string): Promise<AllSettings> {
-  const next = merge((await getSettings(db))[key], patch);
+  const next = merge((await getSettings(db, true))[key], patch);
   await db.run(
     "INSERT INTO platform_settings (key, value, updated_by, updated_at) VALUES (?,?,?,?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at",
     key, JSON.stringify(next), actorId, Date.now(),

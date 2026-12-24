@@ -47,8 +47,14 @@ export async function readUpload(file: unknown, maxBytes: number, allowPdf = fal
   return { bytes, ...info, name };
 }
 
-export type UploadPurpose = "product" | "store" | "review" | "banner" | "brand" | "delivery_proof" | "evidence";
-const PRIVATE_PURPOSES: UploadPurpose[] = ["delivery_proof", "evidence"];
+/**
+ * One bucket holds everything, so the first part of the key decides who may read a file.
+ * Only these folders are served at /media. Everything else, including "kyc", "evidence"
+ * and "delivery_proof", is private and leaves the bucket only after a permission check.
+ */
+const PUBLIC_FOLDERS = ["product", "store", "review", "banner", "brand"] as const;
+export type UploadPurpose = (typeof PUBLIC_FOLDERS)[number] | "delivery_proof" | "evidence";
+const isPublic = (folder: string): boolean => (PUBLIC_FOLDERS as readonly string[]).includes(folder);
 
 /** Who may create each kind of asset. */
 export function authorizeUpload(c: Ctx, purpose: UploadPurpose): void {
@@ -64,16 +70,15 @@ export function authorizeUpload(c: Ctx, purpose: UploadPurpose): void {
 
 export async function storeAsset(c: Ctx, purpose: UploadPurpose, file: unknown, thumb: unknown) {
   const user = requireUser(c);
-  const isPrivate = PRIVATE_PURPOSES.includes(purpose);
+  const isPrivate = !isPublic(purpose);
   const main = await readUpload(file, 6 * 1_048_576, isPrivate);
   const small = thumb instanceof File && thumb.size > 0 ? await readUpload(thumb, 1_048_576) : null;
   const id = newId("med");
   const stem = `${purpose}/${new Date().toISOString().slice(0, 7)}/${randomCode(26).toLowerCase()}`;
   const key = `${stem}.${EXT[main.mime]}`;
   const thumbKey = small && !isPrivate ? `${stem}-sm.${EXT[small.mime]}` : null;
-  const bucket = isPrivate ? c.env.PRIVATE_DOCUMENTS : c.env.PRODUCT_MEDIA;
-  await bucket.put(key, main.bytes, { httpMetadata: { contentType: main.mime } });
-  if (small && thumbKey) await bucket.put(thumbKey, small.bytes, { httpMetadata: { contentType: small.mime } });
+  await c.env.STORAGE.put(key, main.bytes, { httpMetadata: { contentType: main.mime } });
+  if (small && thumbKey) await c.env.STORAGE.put(thumbKey, small.bytes, { httpMetadata: { contentType: small.mime } });
   await c.var.db.run(
     "INSERT INTO media_assets (id, owner_id, purpose, bucket, object_key, thumb_key, mime, byte_size, width, height, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
     id, user.id, purpose, isPrivate ? "private" : "public", key, thumbKey, main.mime, main.bytes.length, main.width, main.height, Date.now(),
@@ -95,7 +100,7 @@ export async function assertOwnAssets(c: Ctx, ids: (string | null | undefined)[]
 /** Streams a private asset. Callers must authorise first. */
 export async function servePrivateAsset(c: Ctx, assetId: string | null): Promise<Response> {
   const asset = assetId ? await c.var.db.one<{ object_key: string; mime: string }>("SELECT object_key, mime FROM media_assets WHERE id = ? AND bucket = 'private'", assetId) : null;
-  const object = asset && (await c.env.PRIVATE_DOCUMENTS.get(asset.object_key));
+  const object = asset && (await c.env.STORAGE.get(asset.object_key));
   if (!asset || !object) throw notFound("File");
   return new Response(object.body, { headers: privateFileHeaders(asset.mime) });
 }
@@ -109,8 +114,8 @@ export const privateFileHeaders = (mime: string): HeadersInit => ({
 
 /** Public marketplace media with immutable, unguessable keys. */
 export async function servePublicMedia(env: Bindings, request: Request, key: string): Promise<Response> {
-  if (!/^(product|store|review|banner|brand)\/[\w./-]+$/.test(key) || key.includes("..")) return new Response("Not found", { status: 404 });
-  const object = await env.PRODUCT_MEDIA.get(key, { onlyIf: request.headers });
+  if (!isPublic(key.split("/")[0]!) || !/^\w+\/[\w./-]+$/.test(key) || key.includes("..")) return new Response("Not found", { status: 404 });
+  const object = await env.STORAGE.get(key, { onlyIf: request.headers });
   if (!object) return new Response("Not found", { status: 404 });
   const headers = new Headers({ etag: object.httpEtag, "cache-control": "public, max-age=31536000, immutable", "x-content-type-options": "nosniff" });
   object.writeHttpMetadata(headers);

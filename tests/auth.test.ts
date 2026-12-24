@@ -174,12 +174,12 @@ describe("first administrator", () => {
 describe("missing configuration", () => {
   it("keeps browsing available and reports names, never values", async () => {
     const saved = { ...w.env };
-    Object.assign(w.env, { SESSION_SECRET: "", BREVO_API_KEY: "", NID_ENCRYPTION_KEY: "not-a-key" });
+    Object.assign(w.env, { SESSION_SECRET: "", BREVO_API_KEY: "", ADMIN_SETUP_TOKEN: "too-short" });
     try {
       const c = w.visitor();
       expect((await c.get("/products")).status).toBe(200);
       expect((await c.post("/auth/register", register("cfg@shop.test"))).status).toBe(503);
-      expect(JSON.stringify((await c.get("/setup-status")).body)).not.toContain("not-a-key");
+      expect(JSON.stringify((await c.get("/setup-status")).body)).not.toContain("too-short");
     } finally { Object.assign(w.env, saved); }
   });
 });

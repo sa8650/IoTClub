@@ -1,16 +1,10 @@
-# Copy to .dev.vars for local development. Never commit .dev.vars.
+# Only for developers who run the site on their own computer. The live site does not use this file.
+# Copy it to .dev.vars and never commit the copy.
 APP_ENVIRONMENT=development
-APP_BASE_URL=http://localhost:8788
-PASSWORD_HASH_PROFILE=standard
 
-# At least 32 random characters: openssl rand -base64 48
+# At least 32 random characters.
 SESSION_SECRET=replace-with-a-long-random-string
-# Exactly 32 bytes as hex: openssl rand -hex 32
-NID_ENCRYPTION_KEY=replace-with-64-hex-characters
 # At least 16 characters. Needed once, to create the first administrator.
 ADMIN_SETUP_TOKEN=replace-with-a-one-time-token
-
-# Leave empty locally to print verification codes in the server console.
+# Leave empty to print verification codes in the terminal instead of sending them.
 BREVO_API_KEY=
-BREVO_SENDER_EMAIL=
-BREVO_SENDER_NAME=IoTClub

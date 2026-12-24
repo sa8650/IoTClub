@@ -9,7 +9,7 @@ Admin, Overview lists what is waiting. The parts that need a person:
 | Seller applications | Seller applications | Compare the NID with the details, then approve, ask for information or reject. Every time identity data is opened, it is written to the audit log. |
 | Disputes | Support, topic "Return or refund dispute" | Read both sides, choose an outcome and resolve. "Seller at fault" accepts the return. Any other outcome refuses it. |
 | Reports | Reports | Private chats can only be read when one of the two people reported them. |
-| Failed emails | Announcements, email log | Usually a Brevo limit or an unverified sender. |
+| Failed emails | Announcements, email log | The log says why. Usually a Brevo limit or an unverified sender. |
 
 ## Money
 
@@ -38,6 +38,12 @@ Scores run from 0 to 100. Admin, Ranking shows how each one was built and lets y
 
 Names, NID numbers, addresses and documents are encrypted before they are stored. They are deleted 90 days after a rejection and 365 days after a store closes. Change both in Admin, Settings, Periods.
 
+The key comes from `SESSION_SECRET`. Never change that secret: identity data would stay closed until the old value is back.
+
+## Email
+
+Admin, Settings, Email configuration holds the sender address and name. It shows whether Brevo accepts the key and the address, and sends a test email with the saved settings. A change works within seconds, without a new deployment. The Brevo API key is a Cloudflare secret. To replace it, change `BREVO_API_KEY` in the Pages project and run the Deploy workflow on GitHub.
+
 ## Clean-up
 
 There is no cron job. While people use the site, one request every 30 minutes also deletes expired data and refreshes scores that are due. On a very quiet site, use Run now in Admin, Setup status.
@@ -46,7 +52,7 @@ There is no cron job. While people use the site, one request every 30 minutes al
 
 | Problem | Likely cause |
 | --- | --- |
-| A message that something is "unavailable until" a name is configured | A secret is missing. `/setup` and Setup status say which one. |
-| No verification emails | The Brevo key or sender. Send a test from Setup status and read the email log. |
+| A message that something is "unavailable until" a name is configured | A secret is missing. Setup status says which one. |
+| No verification emails | The Brevo key or sender. Look at Email configuration in Settings, and send a test from there. |
 | A product is not in search | It is a draft, waiting for review, or its store is closed. Otherwise use Rebuild search index in Search words. |
 | "This page stopped working" after a release | An old tab. Reloading fixes it. |

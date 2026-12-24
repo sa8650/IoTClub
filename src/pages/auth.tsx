@@ -2,7 +2,7 @@ import { CheckCircle2, CircleAlert, CircleDashed, Eye, EyeOff } from "lucide-rea
 import { useEffect, useState, type InputHTMLAttributes, type ReactNode } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router";
 import { Mark } from "../components/bits";
-import { Badge, Button, buttonClass, cx, Field, FormError, Input, LinkButton, Load, Note, PageHead, Panel, Tick, useForm, useToast } from "../components/ui";
+import { Badge, Button, cx, Field, FormError, Input, LinkButton, Load, Note, PageHead, Panel, Tick, useForm, useToast } from "../components/ui";
 import { ApiError, api } from "../lib/api";
 import { useApi, useTitle } from "../lib/hooks";
 import { useSession } from "../lib/session";
@@ -116,12 +116,12 @@ export function ConfigList({ items }: { items: ConfigItem[] }) {
   return <ul className="divide-y">{items.map((i) => { const ok = i.state === "ready"; const Icon = ok ? CheckCircle2 : i.required ? CircleAlert : CircleDashed; return <li key={i.key} className="flex gap-3 py-3 first:pt-0 last:pb-0"><Icon className={cx("mt-0.5 size-5 shrink-0", ok ? "text-brand" : i.required ? "text-danger" : "text-muted")} aria-hidden /><div className="min-w-0 flex-1"><p className="flex flex-wrap items-center gap-2"><code className="font-mono text-sm [overflow-wrap:anywhere]">{i.key}</code><Badge tone={ok ? "good" : i.required ? "danger" : "neutral"}>{ok ? "Ready" : i.state === "missing" ? "Missing" : i.state}</Badge>{!i.required && <span className="text-xs text-muted">Optional</span>}</p><p className="text-sm text-muted">{i.message}</p></div></li>; })}</ul>;
 }
 
-/** First run: shows what is still missing and turns the first account into the administrator. */
+/** First run: shows what is still missing and creates the first administrator. Works before email does. */
 export function Setup() {
   useTitle("Setup");
   const status = useApi<{ complete: boolean; migrated: boolean; config: ConfigItem[] }>("/setup-status");
   const { user, refresh } = useSession();
-  const form = useForm({ token: "" });
+  const form = useForm({ token: "", fullName: "", email: "", password: "" });
   const navigate = useNavigate();
   return (
     <div className="page max-w-2xl! py-8">
@@ -129,14 +129,23 @@ export function Setup() {
       <Load of={status}>
         {(s) => s.complete ? <Note tone="good" title="Setup is finished" action={<LinkButton size="sm" to="/admin">Open admin</LinkButton>}>An administrator exists. New administrators are added from Admin, Roles and access.</Note> : (
           <div className="space-y-6">
-            <Panel title="1. Configuration">{!s.migrated && <Note tone="danger" className="mb-4" title="Database tables are missing">Run <code className="font-mono">npm run db:migrate:remote</code>, then reload.</Note>}<ConfigList items={s.config} /></Panel>
+            <Panel title="1. Configuration">
+              {!s.migrated && <Note tone="danger" className="mb-4" title="Database tables are missing">On GitHub, open Actions, then Deploy. Fix the step that failed, run it again and reload this page.</Note>}
+              <ConfigList items={s.config} />
+            </Panel>
             <Panel title="2. First administrator">
-              {!user ? <><p className="mb-4 text-muted">Create your own account first and confirm the email. Then come back here.</p><div className="flex gap-2"><LinkButton to="/register?next=/setup" tone="primary">Create account</LinkButton><Link to="/login?next=/setup" className={buttonClass()}>Sign in</Link></div></> : (
-                <form className="space-y-4" onSubmit={form.submit(async (v) => { await api.post("/auth/admin-setup", v); await refresh(); navigate("/admin/setup"); })}>
-                  <p className="text-muted">You are signed in as {user.email}. Enter the value of ADMIN_SETUP_TOKEN from your Cloudflare Pages secrets. It works once.</p>
-                  <FormError message={form.message} /><Password label="Setup token" autoComplete="off" {...form.text("token")} /><Button type="submit" tone="primary" busy={form.busy}>Make me the administrator</Button>
-                </form>
-              )}
+              <form className="space-y-4" onSubmit={form.submit(async (v) => { await api.post("/auth/admin-setup", user ? { token: v.token } : v); await refresh(); navigate("/admin/setup"); })}>
+                <p className="text-muted">{user ? `You are signed in as ${user.email}. This account becomes the administrator.` : "Create your administrator account. No email is needed for this step."}</p>
+                <FormError message={form.message} />
+                <Password label="Setup token" autoComplete="off" hint="The value of ADMIN_SETUP_TOKEN in your Cloudflare Pages secrets. It works once." {...form.text("token")} />
+                {!user && <>
+                  <Input label="Full name" autoComplete="name" {...form.text("fullName")} />
+                  <Input label="Email" type="email" autoComplete="email" hint="You sign in with this address, and password resets go to it. Check it for typing mistakes." {...form.text("email")} />
+                  <Password label="Password" autoComplete="new-password" hint="At least 10 characters, with letters and a number or symbol." {...form.text("password")} />
+                </>}
+                <Button type="submit" tone="primary" busy={form.busy}>{user ? "Make me the administrator" : "Create administrator"}</Button>
+              </form>
+              {!user && <p className="mt-4 text-sm text-muted">Already have a confirmed account? <Link to="/login?next=/setup" className="underline">Sign in</Link> first.</p>}
             </Panel>
           </div>
         )}

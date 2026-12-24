@@ -65,7 +65,7 @@ describe("seller application", () => {
 describe("identity documents", () => {
   it("are encrypted at rest and never reachable without permission", async () => {
     const doc = await w.one("SELECT id, object_key, store_id FROM verification_documents WHERE store_id = ? AND kind = 'nid_front'", shop.storeId);
-    const stored = new Uint8Array(await (await w.env.PRIVATE_DOCUMENTS.get(doc.object_key))!.arrayBuffer());
+    const stored = new Uint8Array(await (await w.env.STORAGE.get(doc.object_key))!.arrayBuffer());
     const original = new Uint8Array(await png().arrayBuffer());
     expect(Buffer.from(stored).includes(Buffer.from(original.subarray(0, 8)))).toBe(false);
     const row = await w.one("SELECT nid_number_enc, legal_name_enc FROM seller_verifications WHERE store_id = ?", shop.storeId);
@@ -116,7 +116,7 @@ describe("identity documents", () => {
     await w.run("UPDATE seller_verifications SET purge_after = ? WHERE store_id = ?", Date.now() - 1000, id);
     await admin.ok("POST", "/admin/setup/maintenance");
     expect(await w.one("SELECT nid_number_enc, legal_name_enc, (SELECT COUNT(*) FROM verification_documents WHERE store_id = v.store_id) docs FROM seller_verifications v WHERE store_id = ?", id)).toEqual({ nid_number_enc: null, legal_name_enc: null, docs: 0 });
-    expect(await w.env.PRIVATE_DOCUMENTS.get(keys[0].object_key)).toBeNull();
+    expect(await w.env.STORAGE.get(keys[0].object_key)).toBeNull();
   });
 });
 

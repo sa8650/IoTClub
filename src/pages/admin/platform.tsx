@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp, CircleCheck, CircleDashed, LayoutTemplate, Mail, Plus, ScrollText, X } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
-import type { PolicySettings, SeoSettings, SiteSettings } from "../../../shared/settings";
+import type { EmailSettings, PolicySettings, SeoSettings, SiteSettings } from "../../../shared/settings";
 import { humanize, OneImage, Photo, Status } from "../../components/bits";
 import { Badge, Button, cx, Dialog, Empty, Facts, FormError, IconButton, Input, LinkButton, Load, Note, PageHead, Pager, Panel, Pick, SearchBox, Select, Switch, Table, Textarea, Tick, useAction, useAsk, useFilters, useForm, useToast } from "../../components/ui";
 import { api, query } from "../../lib/api";
@@ -208,6 +208,57 @@ function SiteForm({ s, done }: { s: SiteSettings; done: Done }) {
     </Panel>
   );
 }
+interface EmailCheck { provider: "ready" | "missing" | "problem"; sender: "ready" | "missing" | "unverified" | "unknown"; message: string }
+const EMAIL_STATE = { ready: ["Ready", "good"], missing: ["Not set", "danger"], problem: ["Problem", "danger"], unverified: ["Not verified", "danger"], unknown: ["Not checked", "warn"] } as const;
+const EmailState = ({ label, state }: { label: string; state: keyof typeof EMAIL_STATE }) => <span className="flex items-center gap-2">{label} <Badge tone={EMAIL_STATE[state][1]}>{EMAIL_STATE[state][0]}</Badge></span>;
+function EmailForm({ s, done }: { s: EmailSettings; done: Done }) {
+  const form = useForm(s);
+  const toast = useToast();
+  const status = useApi<EmailCheck>("/admin/settings/email/status");
+  const { user } = useSession();
+  const [busy, run] = useAction();
+  const [test, setTest] = useState<{ ok: boolean; text: string } | null>(null);
+  const changed = form.values.senderEmail !== s.senderEmail || form.values.senderName !== s.senderName;
+  const send = async () => {
+    setTest(null);
+    try {
+      const { to } = await api.post<{ to: string }>("/admin/settings/email/test");
+      setTest({ ok: true, text: `Brevo accepted the test email to ${to}. If it does not arrive in a few minutes, look in the spam folder.` });
+    } catch (e) { setTest({ ok: false, text: (e as Error).message }); }
+  };
+  return (
+    <Panel title="Email configuration" action={<Button size="sm" busy={status.loading} onClick={() => void status.reload()}>Check again</Button>}>
+      <div className="space-y-4">
+        {!s.senderEmail && <Note tone="warn" title="No sender address is set">Until you add one, new customers cannot register and nobody can reset a password.</Note>}
+        <Load of={status}>{(d) => (
+          <div>
+            <div className="flex flex-wrap gap-x-6 gap-y-2 font-medium"><EmailState label="Brevo connection" state={d.provider} /><EmailState label="Sender address" state={d.sender} /></div>
+            {!(d.provider === "ready" && d.sender === "missing") && <p className="mt-1.5 text-muted">{d.message}</p>}
+          </div>
+        )}</Load>
+        <form className="space-y-4" onSubmit={form.submit(async (x) => {
+          await api.put("/admin/settings/email", x);
+          form.reset({ senderEmail: x.senderEmail.trim().toLowerCase(), senderName: x.senderName.trim() });
+          toast("Email settings saved");
+          setTest(null);
+          await Promise.all([done(), status.reload()]);
+        })}>
+          <FormError message={form.message} />
+          <div className="grid items-start gap-4 sm:grid-cols-2">
+            <Input label="Sender email" type="email" autoComplete="off" placeholder="orders@your-domain.com" hint="Verify this address in Brevo first." {...form.text("senderEmail")} />
+            <Input label="Sender name" optional hint="Customers see this name. The site name is used when it is empty." {...form.text("senderName")} />
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit" tone="primary" busy={form.busy}>Save email settings</Button>
+            <Button busy={busy} disabled={!s.senderEmail || changed} onClick={() => void run(send)}>Send a test email</Button>
+          </div>
+          {changed && s.senderEmail && <p className="text-sm text-muted">Save your changes before you send a test.</p>}
+          {test ? <Note tone={test.ok ? "good" : "danger"}>{test.text}</Note> : <p className="text-sm text-muted">The test goes to {user?.email}. The Brevo API key is a Cloudflare secret and is not shown here.</p>}
+        </form>
+      </div>
+    </Panel>
+  );
+}
 function SeoForm({ s, done }: { s: SeoSettings; done: Done }) {
   const form = useForm(s);
   const toast = useToast();
@@ -248,10 +299,10 @@ function PolicyForm({ s, done }: { s: PolicySettings; done: Done }) {
 }
 export function Settings() {
   useTitle("Settings");
-  const data = useApi<{ site: SiteSettings; seo: SeoSettings; policy: PolicySettings }>("/admin/settings");
+  const data = useApi<{ site: SiteSettings; email: EmailSettings; seo: SeoSettings; policy: PolicySettings }>("/admin/settings");
   const { refresh } = useSession();
   const done = async () => { await Promise.all([data.reload(), refresh()]); };
-  return <div className="max-w-3xl space-y-6"><PageHead title="Settings" /><Load of={data}>{(d) => <><SiteForm s={d.site} done={done} /><SeoForm s={d.seo} done={done} /><PolicyForm s={d.policy} done={done} /></>}</Load></div>;
+  return <div className="max-w-3xl space-y-6"><PageHead title="Settings" /><Load of={data}>{(d) => <><SiteForm s={d.site} done={done} /><EmailForm s={d.email} done={done} /><SeoForm s={d.seo} done={done} /><PolicyForm s={d.policy} done={done} /></>}</Load></div>;
 }
 
 // ---------------------------------------------------------------- security
@@ -377,10 +428,10 @@ export function SetupStatus() {
         <div className="space-y-6">
           {d.config.some((c) => c.required && c.state !== "ready") && <Note tone="danger" title="The site is not fully configured">Add the missing values as secrets in Cloudflare Pages, under Settings, Variables and Secrets. Then deploy again.</Note>}
           <Panel title="Services"><ul className="divide-y">{d.services.map((s) => <li key={s.name} className="flex gap-3 py-2.5 first:pt-0 last:pb-0"><Mark ok={s.ok} /><div><p className="font-medium">{s.name}</p><p className="text-sm text-muted">{s.detail}</p></div></li>)}</ul></Panel>
-          <Panel title="Before you open the shop"><ul className="divide-y">{d.checklist.map((s) => <li key={s.label} className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0"><Mark ok={s.done} /><span className="flex-1">{s.label}</span>{!s.done && <LinkButton size="sm" to={s.link}>Open</LinkButton>}</li>)}</ul></Panel>
+          <Panel title="Before you open the shop"><ul className="divide-y">{d.checklist.map((s) => <li key={s.label} className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0"><Mark ok={s.done} /><span className="flex-1">{s.label}</span>{!s.done && s.link && <LinkButton size="sm" to={s.link}>Open</LinkButton>}</li>)}</ul></Panel>
           <Panel title="Configuration"><ConfigList items={d.config} /></Panel>
           <div className="grid gap-6 md:grid-cols-2">
-            <Panel title="Email" action={manage && <Button size="sm" busy={busy} onClick={() => void run(() => api.post("/admin/setup/test-email"), "Test email sent to you")}>Send me a test</Button>}>
+            <Panel title="Email" action={manage && <LinkButton size="sm" to="/admin/settings">Settings</LinkButton>}>
               {d.emails.length ? <Facts items={d.emails.map((e) => [humanize(e.status), `${e.n} in 7 days, last ${ago(e.last)}`])} /> : <p className="text-muted">No emails in the last 7 days.</p>}
               <Link to="/admin/notifications" className="mt-3 inline-block text-brand underline">Email log</Link>
             </Panel>

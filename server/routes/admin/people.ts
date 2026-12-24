@@ -199,7 +199,7 @@ people.get("/verification/:id/documents/:documentId", async (c) => {
   const doc = await c.var.db.one<{ id: string; kind: string; object_key: string; mime: string }>("SELECT id, kind, object_key, mime FROM verification_documents WHERE id = ? AND store_id = ?", c.req.param("documentId"), storeId);
   if (!doc) throw notFound("Document");
   await c.var.db.batch([auditStmt(c, "kyc.document_viewed", "verification", storeId, `Opened ${doc.kind.replace("_", " ")}`, { documentId: doc.id })]);
-  const object = await c.env.PRIVATE_DOCUMENTS.get(doc.object_key);
+  const object = await c.env.STORAGE.get(doc.object_key);
   if (!object) throw notFound("Document");
   return new Response(await decryptBytes(c.env, new Uint8Array(await object.arrayBuffer()), kycContext(storeId, doc.id)), { headers: privateFileHeaders(doc.mime) });
 });

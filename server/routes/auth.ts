@@ -1,11 +1,11 @@
 import { Hono } from "hono";
-import { brevoReady, isProduction, type AppEnv, type Ctx } from "../env";
+import { isProduction, type AppEnv, type Ctx } from "../env";
 import { decoyHash, hashPassword, keyedHash, needsRehash, newId, safeEqualText, verifyPassword } from "../lib/crypto";
-import { background, sendEmail, templates } from "../lib/email";
-import { AppError, badRequest, notConfigured } from "../lib/errors";
+import { background, emailGap, sendEmail, templates } from "../lib/email";
+import { AppError, badRequest, conflict, notConfigured } from "../lib/errors";
 import { auditStmt } from "../lib/notify";
 import { clearLimit, limit } from "../lib/ratelimit";
-import { clearSessionCookie, createSession, requireUser } from "../lib/session";
+import { clearSessionCookie, createSession } from "../lib/session";
 import { email, optionalPhone, otp, password, readBody, text, z } from "../lib/validate";
 import { adoptGuestCart } from "../services/cart";
 import { consumeOtp, issueOtp, OTP_MINUTES } from "../services/otp";
@@ -16,14 +16,14 @@ interface UserRow { id: string; email: string; full_name: string; password_hash:
 const findUser = (c: Ctx, address: string) =>
   c.var.db.one<UserRow>("SELECT id, email, full_name, password_hash, email_verified_at, status, password_changed_at FROM users WHERE email = ?", address);
 
-function assertEmailDelivery(c: Ctx): void {
-  if (!brevoReady(c.env) && isProduction(c.env)) throw notConfigured("New accounts and password recovery are unavailable until email delivery is configured.");
+async function assertEmailDelivery(c: Ctx): Promise<void> {
+  if (isProduction(c.env) && (await emailGap(c))) throw notConfigured("New accounts and password recovery are unavailable until email delivery is configured.");
 }
 
 auth.post("/register", async (c) => {
   const body = await readBody(c, z.object({ fullName: text("Full name", 2, 100), email, password, phone: optionalPhone, acceptTerms: z.literal(true, { error: "Accept the terms to create an account." }) }));
   await limit(c, "register", body.email);
-  assertEmailDelivery(c);
+  await assertEmailDelivery(c);
   await limit(c, "otp_cooldown", body.email);
   await limit(c, "otp_send", body.email);
   const existing = await findUser(c, body.email);
@@ -59,7 +59,7 @@ auth.post("/verify-email", async (c) => {
 
 auth.post("/resend-code", async (c) => {
   const body = await readBody(c, z.object({ email, purpose: z.enum(["verify_email", "reset_password"]) }));
-  assertEmailDelivery(c);
+  await assertEmailDelivery(c);
   await limit(c, "otp_cooldown", body.email);
   await limit(c, "otp_send", body.email);
   const user = await findUser(c, body.email);
@@ -99,7 +99,7 @@ auth.post("/logout", async (c) => {
 
 auth.post("/forgot-password", async (c) => {
   const body = await readBody(c, z.object({ email }));
-  assertEmailDelivery(c);
+  await assertEmailDelivery(c);
   await limit(c, "otp_cooldown", body.email);
   await limit(c, "otp_send", body.email);
   const user = await findUser(c, body.email);
@@ -137,19 +137,39 @@ auth.post("/reset-password", async (c) => {
   return c.json({ ok: true });
 });
 
-/** Promotes the signed-in user to super administrator, once, using the deployment's setup token. */
+/**
+ * Creates the first super administrator, once, with the deployment's setup token. It cannot
+ * depend on email, because the sender address is chosen in the admin area afterwards.
+ */
 auth.post("/admin-setup", async (c) => {
-  const user = requireUser(c);
-  const body = await readBody(c, z.object({ token: z.string().min(1, "Enter the setup token.").max(200) }));
-  await limit(c, "admin_setup", user.id);
+  const { db, user } = c.var;
+  await limit(c, "admin_setup", user?.id);
+  const FIRST = "NOT EXISTS (SELECT 1 FROM admin_members WHERE role_id = 'role_super_admin')";
+  const exists = () => new AppError(409, "ADMIN_EXISTS", "An administrator already exists. Ask them to add you.");
+  if (!(await db.one<{ first: number }>(`SELECT ${FIRST} first`))?.first) throw exists();
   const expected = c.env.ADMIN_SETUP_TOKEN?.trim() ?? "";
   if (expected.length < 16) throw notConfigured("Add the ADMIN_SETUP_TOKEN secret (16 characters or more) before creating the first administrator.");
-  if (!safeEqualText(body.token.trim(), expected)) throw new AppError(403, "SETUP_TOKEN", "That setup token is not correct.");
-  const created = await c.var.db.run(
-    "INSERT INTO admin_members (user_id, role_id, granted_by, created_at) SELECT ?, 'role_super_admin', ?, ? WHERE NOT EXISTS (SELECT 1 FROM admin_members WHERE role_id = 'role_super_admin')",
-    user.id, user.id, Date.now(),
-  );
-  if (!created) throw new AppError(409, "ADMIN_EXISTS", "An administrator already exists. Ask them to add you.");
-  await c.var.db.batch([auditStmt(c, "security.admin_bootstrap", "user", user.id, `${user.email} became the first super administrator`)]);
+  const setup = z.object({ token: z.string().min(1, "Enter the setup token.").max(200) });
+  const account = user ? null : await readBody(c, setup.extend({ fullName: text("Full name", 2, 100), email, password }));
+  const { token } = account ?? (await readBody(c, setup));
+  if (!safeEqualText(token.trim(), expected)) throw new AppError(403, "SETUP_TOKEN", "That setup token is not correct.");
+
+  const now = Date.now();
+  const existing = account && (await findUser(c, account.email));
+  // Someone may have registered before email worked. That account was never confirmed, so it can be completed here.
+  if (existing?.email_verified_at) throw conflict("An account already uses this email. Sign in with it, then open this page again.", "ACCOUNT_EXISTS");
+  const userId = user?.id ?? existing?.id ?? newId("usr");
+  const [, granted] = await db.batch([
+    account
+      ? db.stmt(
+          `INSERT INTO users (id, email, full_name, password_hash, password_changed_at, email_verified_at, created_at, updated_at) SELECT ?1, ?2, ?3, ?4, ?5, ?5, ?5, ?5 WHERE ${FIRST}
+           ON CONFLICT (id) DO UPDATE SET full_name = excluded.full_name, password_hash = excluded.password_hash, password_changed_at = excluded.password_changed_at, email_verified_at = excluded.email_verified_at, updated_at = excluded.updated_at`,
+          userId, account.email, account.fullName, await hashPassword(c.env, account.password), now)
+      : db.stmt("SELECT 1"),
+    db.stmt(`INSERT INTO admin_members (user_id, role_id, granted_by, created_at) SELECT ?1, 'role_super_admin', ?1, ?2 WHERE ${FIRST}`, userId, now),
+  ]);
+  if (!granted!.meta.changes) throw exists();
+  await db.batch([auditStmt(c, "security.admin_bootstrap", "user", userId, `${account?.email ?? user!.email} became the first super administrator`)]);
+  if (!user) await createSession(c, userId);
   return c.json({ ok: true });
 });

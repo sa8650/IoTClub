@@ -3,7 +3,7 @@ import { Navigate, Outlet, useLocation } from "react-router";
 import type { OrderStatus } from "../../../shared/domain";
 import { Status } from "../../components/bits";
 import { WorkLayout, type NavItem } from "../../components/shell";
-import { Bars, Empty, LinkButton, Load, Loading, PageHead, Panel, Stats, Table } from "../../components/ui";
+import { Bars, Empty, LinkButton, Load, Loading, Note, PageHead, Panel, Stats, Table } from "../../components/ui";
 import { ago, money, shortDate } from "../../lib/format";
 import { useApi, useTitle } from "../../lib/hooks";
 import { useSession } from "../../lib/session";
@@ -31,7 +31,7 @@ export function AdminLayout() {
   return <WorkLayout title={`${session.site.siteName} admin`} home={all[0]?.to ?? "/admin"} groups={groups}>{here && !can(here.need) ? <Empty icon={ShieldCheck} title="Your role does not include this page">Ask a super administrator if you need it.</Empty> : <Outlet />}</WorkLayout>;
 }
 
-interface OverviewData { counts: Record<string, number>; series: { day: number; orders: number; value: number }[]; recent: { id: string; invoiceId: string; status: OrderStatus; total: number; createdAt: number; storeName: string }[]; top: { id: string; name: string; slug: string; orders: number; value: number; score: number | null }[] }
+interface OverviewData { emailReady: boolean; counts: Record<string, number>; series: { day: number; orders: number; value: number }[]; recent: { id: string; invoiceId: string; status: OrderStatus; total: number; createdAt: number; storeName: string }[]; top: { id: string; name: string; slug: string; orders: number; value: number; score: number | null }[] }
 export function Overview() {
   useTitle("Admin");
   const { can } = useSession();
@@ -45,6 +45,7 @@ export function Overview() {
           const todo = [["Seller applications", "applications", "/admin/verification", "sellers.verify"], ["Listings to review", "productReviews", "/admin/products?status=pending_review", "products.view"], ["Open reports", "reports", "/admin/reports", "reports.manage"], ["Support requests", "tickets", "/admin/support", "support.manage"], ["Return disputes", "escalatedReturns", "/admin/support?category=return_dispute", "support.manage"], ["Failed emails, 7 days", "failedEmails", "/admin/notifications", "notifications.manage"]].filter(([, , , need]) => can(need!));
           return (
             <div className="space-y-6">
+              {!d.emailReady && <Note tone="warn" title="Email is not set up" action={can("settings.manage") && <LinkButton size="sm" to="/admin/settings">Open settings</LinkButton>}>New customers cannot register, and nobody can reset a password.</Note>}
               {todo.length > 0 && <section><h2 className="mb-3 text-lg">Waiting for you</h2><Stats items={todo.map(([label, key, to]) => ({ label: label!, value: n(key!), to, alert: n(key!) > 0 }))} /></section>}
               <section><h2 className="mb-3 text-lg">Marketplace</h2><Stats items={[{ label: "Order value", value: money(n("orderValue")) }, { label: "Orders", value: n("orders"), note: `${n("delivered")} delivered` }, { label: "Customers", value: n("customers"), note: `${n("newCustomers")} new` }, { label: "Stores", value: n("sellers") }, { label: "Products", value: n("products") }]} /></section>
               <div className="grid gap-6 lg:grid-cols-2"><Panel><Bars label="Order value" data={d.series.map((s) => ({ label: shortDate(s.day), value: s.value }))} format={money} /></Panel><Panel><Bars label="Orders" data={d.series.map((s) => ({ label: shortDate(s.day), value: s.orders }))} format={String} /></Panel></div>

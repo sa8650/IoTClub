@@ -11,6 +11,12 @@ export interface SiteSettings {
   allowSellerApplications: boolean;
   maintenanceMessage: string;
 }
+/** Who emails come from. The API key itself is a Cloudflare secret and never stored here. */
+export interface EmailSettings {
+  senderEmail: string;
+  /** The site name is used when this is empty. */
+  senderName: string;
+}
 export interface SeoSettings {
   titleSuffix: string;
   homeTitle: string;
@@ -60,6 +66,7 @@ export interface RankingSettings {
 
 export interface AllSettings {
   site: SiteSettings;
+  email: EmailSettings;
   seo: SeoSettings;
   policy: PolicySettings;
   ranking: RankingSettings;
@@ -77,6 +84,7 @@ export const DEFAULT_SETTINGS: AllSettings = {
     allowSellerApplications: true,
     maintenanceMessage: "",
   },
+  email: { senderEmail: "", senderName: "" },
   seo: {
     titleSuffix: "IoTClub",
     homeTitle: "IoTClub: microcontrollers, sensors and electronics from verified sellers",
