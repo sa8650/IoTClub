@@ -151,8 +151,9 @@ export async function checkEmail(c: Ctx): Promise<EmailStatus> {
   }
 }
 
-/** Sends through Brevo. Never throws; returns the problem, or null when sent. The outcome is recorded without the code or full address. */
-export async function sendEmail(c: Ctx, to: string, name: string, templateName: keyof typeof templates, template: Template): Promise<string | null> {
+/** Sends through Brevo. Never throws; returns the problem, or null when sent. The outcome is recorded without the code or full address.
+ *  `replyTo` is the other party of a marketplace conversation (the seller for a buyer, the buyer for a seller), so a reply reaches them instead of the platform sender. The From address is always the configured platform sender. */
+export async function sendEmail(c: Ctx, to: string, name: string, templateName: keyof typeof templates, template: Template, replyTo?: { email: string; name?: string }): Promise<string | null> {
   const { db } = c.var;
   const { site, email } = await getSettings(db);
   const done = async (status: "sent" | "failed" | "not_configured", problem: string | null, detail = problem ?? "") => {
@@ -173,6 +174,7 @@ export async function sendEmail(c: Ctx, to: string, name: string, templateName: 
     const res = await callBrevo(c, "/smtp/email", {
       sender: { name: email.senderName || site.siteName, email: email.senderEmail },
       to: [{ email: to, name: name.slice(0, 70) }],
+      ...(replyTo?.email ? { replyTo: { email: replyTo.email, name: (replyTo.name ?? "").slice(0, 70) } } : {}),
       subject: template.subject, htmlContent: html, textContent: text, tags: [templateName],
     });
     if (!res.ok) return done("failed", await refusal(res));

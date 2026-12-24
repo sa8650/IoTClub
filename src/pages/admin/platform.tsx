@@ -129,7 +129,7 @@ export function Homepage() {
             <Badge tone={state(b) === "Active" ? "good" : "neutral"}>{state(b)}</Badge>
             <div className="flex gap-1"><Button size="sm" onClick={() => setEdit(b)}>Edit</Button><Button size="sm" tone="quiet" disabled={busy} onClick={() => void remove(b)}>Delete</Button></div>
           </li>
-        ))}</ul> : <Empty icon={LayoutTemplate} title="No banners">The homepage then opens with the search and the categories.</Empty>}</Load>
+        ))}</ul> : <Empty icon={LayoutTemplate} title="No banners">The homepage then opens with a headline and the product shelves.</Empty>}</Load>
       </section>
       <section>
         <h2 className="text-lg">Sections</h2>

@@ -101,15 +101,16 @@ The tables are described by numbered files, called migrations, in the folder `mi
    [`0001_core_schema.sql`](https://github.com/sa8650/IoTClub/blob/main/migrations/0001_core_schema.sql),
    [`0002_orders_and_interaction.sql`](https://github.com/sa8650/IoTClub/blob/main/migrations/0002_orders_and_interaction.sql),
    [`0003_discovery_and_platform.sql`](https://github.com/sa8650/IoTClub/blob/main/migrations/0003_discovery_and_platform.sql),
-   [`0004_reference_data.sql`](https://github.com/sa8650/IoTClub/blob/main/migrations/0004_reference_data.sql)
+   [`0004_reference_data.sql`](https://github.com/sa8650/IoTClub/blob/main/migrations/0004_reference_data.sql),
+   [`0005_seller_banners_and_categories.sql`](https://github.com/sa8650/IoTClub/blob/main/migrations/0005_seller_banners_and_categories.sql)
 3. In Cloudflare, open **D1 SQL database**, then your database, then **Console**. Paste the whole file and select **Execute**.
 4. Reload `/setup`. The file must be gone from the list. Only then continue with the next one, always in this order.
 
-When `/setup` no longer shows the message, run this once in the Console. It writes the four files into Cloudflare's own list of finished migrations, so that its tools never run them a second time:
+When `/setup` no longer shows the message, run this once in the Console. It writes the files into Cloudflare's own list of finished migrations, so that its tools never run them a second time:
 
 ```sql
 CREATE TABLE IF NOT EXISTS d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL);
-INSERT INTO d1_migrations (name) VALUES ('0001_core_schema.sql'), ('0002_orders_and_interaction.sql'), ('0003_discovery_and_platform.sql'), ('0004_reference_data.sql');
+INSERT INTO d1_migrations (name) VALUES ('0001_core_schema.sql'), ('0002_orders_and_interaction.sql'), ('0003_discovery_and_platform.sql'), ('0004_reference_data.sql'), ('0005_seller_banners_and_categories.sql');
 ```
 
 **If a file shows an error,** do not delete anything and do not start the file again from the top. Look at the first words of the statement that failed. Everything above it in the file may already be done. Paste the file again from that statement to its end, then reload `/setup`. The message "table … already exists" means that this part has run before.

@@ -207,3 +207,23 @@ describe("notifications", () => {
     expect(w.mails.some((m) => m.to === "buyer@shop.test" && m.subject === `Confirmed: ${o.invoiceId}`)).toBe(true);
   });
 });
+
+describe("email identities", () => {
+  it("sends from the platform address and puts the other party in Reply-To", async () => {
+    const before = w.mails.length;
+    const o = await place();
+    const sent = w.mails.slice(before);
+    const placed = sent.find((m) => m.to === "buyer@shop.test" && m.subject.startsWith("Order received:"));
+    expect(placed).toMatchObject({ from: { email: "shop@shop.test", name: "IoTClub" }, replyTo: { email: "volthouse@shop.test" } });
+    const notified = sent.find((m) => m.to === "volthouse@shop.test" && m.subject.startsWith("New order for Volt House:"));
+    expect(notified).toMatchObject({ from: { email: "shop@shop.test" }, replyTo: { email: "buyer@shop.test" } });
+    await shop.client.ok("POST", `/seller/orders/${o.id}/status`, { status: "confirmed" });
+    expect(w.mails.find((m) => m.subject === `Confirmed: ${o.invoiceId}`)).toMatchObject({ from: { email: "shop@shop.test" }, replyTo: { email: "volthouse@shop.test" } });
+    // Platform mail such as a password reset carries no reply-to at all.
+    await w.visitor().post("/auth/forgot-password", { email: "buyer@shop.test" });
+    const reset = w.mails.findLast((m) => m.subject.endsWith("is your password reset code"));
+    expect(reset).toBeDefined();
+    expect("replyTo" in reset!).toBe(false);
+    expect(reset!.from.email).toBe("shop@shop.test");
+  });
+});

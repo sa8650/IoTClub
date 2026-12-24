@@ -1,4 +1,4 @@
-import { Antenna, BadgeCheck, BatteryCharging, Bot, Cable, CircuitBoard, Component, Cpu, Heart, ImageOff, ImagePlus, LoaderCircle, MapPin, Microchip, Monitor, PcCase, RadioReceiver, Router, Store as StoreIcon, Thermometer, Wrench, X, type LucideIcon } from "lucide-react";
+import { Antenna, AudioLines, BadgeCheck, BatteryCharging, Bot, Brain, Cable, CircuitBoard, Component, Cog, Cpu, Factory, GraduationCap, Heart, Home, ImageOff, ImagePlus, Keyboard, LoaderCircle, Lock, MapPin, Microchip, Monitor, PcCase, Printer, RadioReceiver, Router, Send, Shield, Store as StoreIcon, Thermometer, Wrench, X, type LucideIcon } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { CONDITION_LABEL, ORDER_STATUS_LABEL, PAYMENT_STATUS_LABEL, PRODUCT_STATUS_LABEL, RETURN_STATUS_LABEL, STORE_STATUS_LABEL, TICKET_STATUS_LABEL } from "../../shared/domain";
@@ -9,7 +9,7 @@ import { useSession } from "../lib/session";
 import type { Address, Breakdown, ProductCard, StoreCard } from "../lib/types";
 import { Badge, cx, Input, Select, Skeleton, Stars, Textarea, useToast, type BadgeTone, type FormState } from "./ui";
 
-const ICONS: Record<string, LucideIcon> = { antenna: Antenna, "battery-charging": BatteryCharging, bot: Bot, cable: Cable, "circuit-board": CircuitBoard, component: Component, cpu: Cpu, microchip: Microchip, monitor: Monitor, "pc-case": PcCase, "radio-receiver": RadioReceiver, router: Router, thermometer: Thermometer, wrench: Wrench };
+const ICONS: Record<string, LucideIcon> = { antenna: Antenna, "audio-lines": AudioLines, "battery-charging": BatteryCharging, brain: Brain, bot: Bot, cable: Cable, "circuit-board": CircuitBoard, cog: Cog, component: Component, cpu: Cpu, factory: Factory, "graduation-cap": GraduationCap, home: Home, keyboard: Keyboard, lock: Lock, microchip: Microchip, monitor: Monitor, "pc-case": PcCase, printer: Printer, "radio-receiver": RadioReceiver, router: Router, send: Send, shield: Shield, thermometer: Thermometer, wrench: Wrench };
 export const CATEGORY_ICONS = Object.keys(ICONS);
 export function CategoryIcon({ name, className }: { name: string; className?: string }) { const Icon = ICONS[name] ?? Cpu; return <Icon className={className} aria-hidden />; }
 

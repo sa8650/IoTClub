@@ -142,7 +142,7 @@ describe("platform settings", () => {
 describe("every GET route", () => {
   const routes: [file: string, prefix: string, who: () => Client][] = [
     ["storefront", "", () => buyer], ["checkout", "", () => buyer], ["account", "/account", () => buyer], ["interaction", "", () => buyer],
-    ["seller/application", "/seller", () => shop.client], ["seller/products", "/seller", () => shop.client], ["seller/orders", "/seller", () => shop.client], ["seller/store", "/seller", () => shop.client],
+    ["seller/application", "/seller", () => shop.client], ["seller/products", "/seller", () => shop.client], ["seller/promotions", "/seller", () => shop.client], ["seller/orders", "/seller", () => shop.client], ["seller/store", "/seller", () => shop.client],
     ["admin/people", "/admin", () => admin], ["admin/catalog", "/admin", () => admin], ["admin/operations", "/admin", () => admin], ["admin/platform", "/admin", () => admin],
   ];
   it("responds", async () => {

@@ -44,6 +44,8 @@ The key comes from `SESSION_SECRET`. Never change that secret: identity data wou
 
 Admin, Settings, Email configuration holds the sender address and name. It shows whether Brevo accepts the key and the address, and sends a test email with the saved settings. A change works within seconds, without a new deployment. The Brevo API key is a Cloudflare secret. To replace it, change `BREVO_API_KEY` in the Pages project under Settings, Variables and Secrets, and deploy again.
 
+Every message is sent from that platform address, never from a buyer's or seller's address. Order and conversation mail sets Reply-To to the other party — the seller when the buyer is written to, the buyer when the seller is written to — so pressing Reply in a mail client reaches them. Account codes and other system mail carry no Reply-To.
+
 ## Clean-up
 
 There is no cron job. While people use the site, one request every 30 minutes also deletes expired data and refreshes scores that are due. On a very quiet site, use Run now in Admin, Setup status.
