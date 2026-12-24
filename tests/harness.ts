@@ -33,7 +33,6 @@ export class World {
     const env: Bindings = {
       DB: proxy.env.DB, STORAGE: proxy.env.STORAGE,
       ASSETS: { fetch: async () => new Response(SHELL, { headers: { "content-type": "text/html" } }) } as unknown as Fetcher,
-      APP_ENVIRONMENT: "production", PASSWORD_HASH_PROFILE: "free",
       SESSION_SECRET: "test-session-secret-0123456789abcdef", ADMIN_SETUP_TOKEN: "test-admin-setup-token",
       BREVO_API_KEY: "test-brevo-key",
     };

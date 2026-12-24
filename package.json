@@ -7,7 +7,7 @@
     "node": ">=20.19"
   },
   "scripts": {
-    "dev": "npm run build && npm run db:migrate:local && wrangler pages dev --ip 0.0.0.0 --port 8788",
+    "dev": "npm run build && npm run db:migrate:local && wrangler pages dev dist --ip 0.0.0.0 --port 8788",
     "dev:web": "vite",
     "build": "npm run typecheck && vite build",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit",
@@ -15,7 +15,6 @@
     "test:watch": "vitest",
     "check:migrations": "node scripts/check-migrations.mjs",
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
-    "db:migrate:remote": "wrangler d1 migrations apply DB --remote",
     "db:seed:demo": "node scripts/seed-demo.mjs"
   },
   "dependencies": {

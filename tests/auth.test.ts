@@ -164,10 +164,10 @@ describe("first administrator", () => {
   it("needs the setup token and works once", async () => {
     const c = await signUp(w, "someone@shop.test");
     expectCode(await c.post("/auth/admin-setup", { token: "wrong-token-value" }), 403, "SETUP_TOKEN");
-    expect((await c.get("/setup-status")).body).toMatchObject({ complete: false, migrated: true });
+    expect((await c.get("/setup-status")).body).toMatchObject({ complete: false, pendingMigrations: [] });
     await superAdmin(w);
     expectCode(await c.post("/auth/admin-setup", { token: "test-admin-setup-token" }), 409, "ADMIN_EXISTS");
-    expect((await c.get("/setup-status")).body).toEqual({ complete: true, migrated: true, config: [] });
+    expect((await c.get("/setup-status")).body).toEqual({ complete: true, pendingMigrations: [], config: [] });
   });
 });
 

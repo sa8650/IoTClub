@@ -1,5 +1,9 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { getPlatformProxy } from "wrangler";
+import type { Bindings } from "../server/env";
+import { Db } from "../server/lib/db";
+import { pendingMigrations } from "../server/lib/migrations";
 import { kycContext } from "../server/routes/seller/application";
 import { expectCode, fillApplication, PASSWORD, signIn, signUp, World } from "./harness";
 
@@ -15,12 +19,27 @@ beforeAll(async () => { w = await World.create({}); });
 afterAll(() => w.close());
 
 describe("infrastructure", () => {
-  it("is one database and one bucket", () => {
-    const toml = readFileSync("wrangler.toml", "utf8");
-    const values = (key: string) => [...toml.matchAll(new RegExp(`^${key} = "(.*)"`, "gm"))].map((m) => m[1]);
-    expect(values("binding")).toEqual(["DB", "STORAGE"]);
-    expect(values("database_name")).toEqual(["iotclub"]);
-    expect(values("bucket_name")).toEqual(["iotclub-storage"]);
+  it("is one database and one bucket, chosen in Cloudflare and not in this repository", () => {
+    const lines = readFileSync("wrangler.toml", "utf8").split("\n").filter((l) => l && !l.startsWith("#"));
+    expect(lines).toEqual([expect.stringMatching(/^compatibility_date = /), "[[d1_databases]]", 'binding = "DB"', "[[r2_buckets]]", 'binding = "STORAGE"']);
+  });
+
+  it("names the migrations that still have to run, also when one stopped halfway", async () => {
+    const { env, dispose } = await getPlatformProxy<Bindings>({ configPath: "wrangler.toml", persist: false, envFiles: [] });
+    try {
+      const db = new Db(env.DB);
+      const files = readdirSync("migrations").sort();
+      for (const [i, file] of files.entries()) {
+        expect(await pendingMigrations(db)).toEqual(files.slice(i));
+        // Pasted into the D1 Console, a file is cut at every semicolon.
+        const statements = readFileSync(`migrations/${file}`, "utf8").split(";").map((s) => s.trim()).filter(Boolean);
+        const last = statements.pop()!;
+        for (const s of statements) await env.DB.prepare(s).run();
+        expect(await pendingMigrations(db), `${file} without its last statement`).toEqual(files.slice(i));
+        await env.DB.prepare(last).run();
+      }
+      expect(await pendingMigrations(db)).toEqual([]);
+    } finally { await dispose(); }
   });
 });
 
@@ -46,7 +65,8 @@ describe("first administrator on a new site", () => {
 
   it("no longer needs the setup token", async () => {
     w.env.ADMIN_SETUP_TOKEN = undefined;
-    const { config, checklist } = await admin.ok("GET", "/admin/setup");
+    const { config, checklist, services } = await admin.ok("GET", "/admin/setup");
+    expect(services.map((s: any) => s.ok)).toEqual([true, true]);
     expect(config.map((x: any) => x.key)).toEqual(["DB", "STORAGE", "SESSION_SECRET", "BREVO_API_KEY", "APP_ENVIRONMENT", "PASSWORD_HASH_PROFILE"]);
     expect(config.every((x: any) => x.state === "ready")).toBe(true);
     expect(checklist.find((x: any) => x.label.startsWith("ADMIN_SETUP_TOKEN")).done).toBe(true);

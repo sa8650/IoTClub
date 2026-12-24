@@ -1,8 +1,9 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
-// Replays every migration on an empty SQLite database and enforces the two
-// repository rules: sequential numbering and no SQL comments of any kind.
+// Replays every migration on an empty SQLite database and enforces the repository
+// rules: sequential numbering, and nothing that the D1 Console could split wrongly
+// when a file is pasted there (comments, or a semicolon inside a text value).
 const dir = new URL("../migrations/", import.meta.url);
 const files = readdirSync(dir).filter((f) => f.endsWith(".sql")).sort();
 const problems = [];
@@ -12,8 +13,10 @@ const stripStrings = (sql) => sql.replace(/'(?:[^']|'')*'/g, "''");
 
 files.forEach((file, i) => {
   if (!file.startsWith(String(i + 1).padStart(4, "0") + "_")) problems.push(`${file}: numbering is not sequential`);
-  const bare = stripStrings(readFileSync(new URL(file, dir), "utf8"));
+  const sql = readFileSync(new URL(file, dir), "utf8");
+  const bare = stripStrings(sql);
   if (/--|\/\*|\*\//.test(bare)) problems.push(`${file}: contains an SQL comment`);
+  if (sql.split(";").length !== bare.split(";").length) problems.push(`${file}: contains a semicolon inside a text value`);
 });
 
 const db = new DatabaseSync(":memory:");

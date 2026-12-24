@@ -119,7 +119,7 @@ export function ConfigList({ items }: { items: ConfigItem[] }) {
 /** First run: shows what is still missing and creates the first administrator. Works before email does. */
 export function Setup() {
   useTitle("Setup");
-  const status = useApi<{ complete: boolean; migrated: boolean; config: ConfigItem[] }>("/setup-status");
+  const status = useApi<{ complete: boolean; pendingMigrations: string[]; config: ConfigItem[] }>("/setup-status");
   const { user, refresh } = useSession();
   const form = useForm({ token: "", fullName: "", email: "", password: "" });
   const navigate = useNavigate();
@@ -130,7 +130,7 @@ export function Setup() {
         {(s) => s.complete ? <Note tone="good" title="Setup is finished" action={<LinkButton size="sm" to="/admin">Open admin</LinkButton>}>An administrator exists. New administrators are added from Admin, Roles and access.</Note> : (
           <div className="space-y-6">
             <Panel title="1. Configuration">
-              {!s.migrated && <Note tone="danger" className="mb-4" title="Database tables are missing">On GitHub, open Actions, then Deploy. Fix the step that failed, run it again and reload this page.</Note>}
+              {s.pendingMigrations.length > 0 && <Note tone="danger" className="mb-4" title="Database tables are missing">In Cloudflare, open your D1 database, then Console. Run these files from the migrations folder on GitHub, one at a time and in this order. Then reload this page.<ol className="mt-2 list-decimal pl-5 font-mono text-sm [overflow-wrap:anywhere]">{s.pendingMigrations.map((f) => <li key={f}>{f}</li>)}</ol></Note>}
               <ConfigList items={s.config} />
             </Panel>
             <Panel title="2. First administrator">
