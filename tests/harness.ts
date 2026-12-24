@@ -10,7 +10,7 @@ import { getSettings } from "../server/lib/settings";
  * Runs the real application against local D1 and R2. Only Brevo is replaced,
  * so tests can read the codes that would have been emailed.
  */
-export interface Mail { from: { name: string; email: string }; to: string; subject: string; text: string }
+export interface Mail { from: { name: string; email: string }; to: string; subject: string; text: string; replyTo?: { email: string; name: string } }
 export interface Reply<T = any> { status: number; body: T; headers: Headers }
 
 const ORIGIN = "https://shop.test";
@@ -53,8 +53,8 @@ export class World {
       const reply = world.brevo[path];
       if (reply) return Response.json(reply.body, { status: reply.status });
       if (path !== "/smtp/email") throw new Error(`Unexpected Brevo request to ${path}`);
-      const body = JSON.parse(init!.body as string) as { sender: Mail["from"]; to: { email: string }[]; subject: string; textContent: string };
-      world.mails.push({ from: body.sender, to: body.to[0]!.email, subject: body.subject, text: body.textContent });
+      const body = JSON.parse(init!.body as string) as { sender: Mail["from"]; to: { email: string }[]; subject: string; textContent: string; replyTo?: { email: string; name: string } };
+      world.mails.push({ from: body.sender, to: body.to[0]!.email, subject: body.subject, text: body.textContent, ...(body.replyTo ? { replyTo: body.replyTo } : {}) });
       return new Response("{}", { status: 201 });
     });
     return world;

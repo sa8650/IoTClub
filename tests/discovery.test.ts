@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { listProduct, openShop, superAdmin, World, type Client, type Listed, type Shop } from "./harness";
+import { expectCode, listProduct, openShop, superAdmin, World, type Client, type Listed, type Shop } from "./harness";
 
 let w: World;
 let admin: Client;
@@ -134,4 +134,79 @@ it("builds the home page from real listings", async () => {
   const items = home.sections.flatMap((s: any) => s.products ?? []);
   expect(items.length).toBeGreaterThan(0);
   expect(home.sections.every((s: any) => (s.products ?? s.stores ?? s.categories).length > 0)).toBe(true);
+});
+
+describe("product recommendations", () => {
+  it("shows related parts and more from the store, never the current product or sold-out stock", async () => {
+    const oos = await listProduct(w, volt, { name: "ESP32 DevKit spare part", modelNumber: "ESP32-SPARE", categoryId: "cat_esp32" }, { price: 40_000, stock: 0 });
+    const view = await visitor.ok("GET", `/products/${made.s3!.slug}`);
+    const related: string[] = (view.related ?? []).map((p: any) => p.id);
+    const more: string[] = (view.moreFromStore ?? []).map((p: any) => p.id);
+    expect(related).toContain(made.wroom!.id);
+    expect(related).not.toContain(made.s3!.id);
+    expect(related).not.toContain(oos.id);
+    expect(more).toContain(made.pi!.id);
+    expect(more).not.toContain(made.s3!.id);
+    expect(more).not.toContain(oos.id);
+  });
+});
+
+describe("categories", () => {
+  it("adds the missing requested groups under the existing tree without duplicates", async () => {
+    const roots = await visitor.ok("GET", "/categories");
+    const flat: any[] = roots.flatMap((c: any) => [c, ...(c.children ?? [])]);
+    expect(flat.length).toBe(93);
+    expect(new Set(flat.map((c) => c.id)).size).toBe(93);
+    const byName = new Map<string, any>(flat.map((c) => [c.name, c]));
+    for (const name of ["3D Printing", "Industrial Automation", "Artificial Intelligence (AI)", "CNC and Laser", "Arduino Shield", "Learning Kit", "Home Automation", "Robotics Parts", "Quadcopter", "Robots", "Solenoid / Lock / Actuator", "PLC", "HMI", "PLC Cable", "Electronics Module", "Audio / Voice / Speech Module", "Keypad / Touch / Human Interface", "Thermal Printer", "3D Printer", "3D Printed", "CNC Router Machine", "Industrial Component"]) {
+      expect(byName.has(name), name).toBe(true);
+    }
+    // Existing rows, slugs and children are untouched.
+    expect(flat.some((c) => c.id === "cat_sensors")).toBe(true);
+    expect(flat.some((c) => c.id === "cat_arduino")).toBe(true);
+    expect(roots.find((c: any) => c.id === "cat_sensors").children.some((c: any) => c.slug === "distance-sensors")).toBe(true);
+    expect(roots.find((c: any) => c.id === "cat_3d_printing").children.map((c: any) => c.id)).toEqual(["cat_3d_printers", "cat_3d_printed"]);
+    expect(roots.find((c: any) => c.id === "cat_microcontrollers").children.map((c: any) => c.id)).toContain("cat_arduino_shield");
+    // Back in Stock is a filter, never a category row.
+    expect(flat.some((c) => /back in stock/i.test(c.name))).toBe(false);
+    expect((await visitor.ok("GET", "/products?inStock=1")).items.length).toBeGreaterThan(0);
+  });
+});
+
+describe("seller promotions", () => {
+  it("shows only valid banners of approved stores on the hero", async () => {
+    const image = await volt.client.upload("banner");
+    const created = await volt.client.ok("POST", "/seller/promotions", {
+      title: "DevKit week", subtitle: "Boards at half price", ctaLabel: "Shop now",
+      destinationType: "product", destinationId: made.s3!.id, imageAssetId: image.id, isActive: true, startsAt: null, endsAt: null,
+    });
+    const home = await visitor.ok("GET", "/home");
+    expect(home.banners.find((b: any) => b.id === created.id)).toMatchObject({ link: `/products/${made.s3!.slug}` });
+    expect(home.sections.some((s: any) => s.key === "categories")).toBe(false);
+    const mine = await volt.client.ok("GET", "/seller/promotions");
+    expect(mine).toHaveLength(1);
+    expect(mine[0]).toMatchObject({ live: true, image: expect.stringMatching(/^\/media\/banner\//) });
+
+    // Ownership: other sellers and visitors cannot touch it, and only the owner's files and products qualify.
+    expectCode(await circuit.client.put(`/seller/promotions/${created.id}`, { title: "Taken over", destinationType: "store", destinationId: circuit.storeId, isActive: true }), 404, "NOT_FOUND");
+    expectCode(await circuit.client.delete(`/seller/promotions/${created.id}`), 404, "NOT_FOUND");
+    expectCode(await visitor.post("/seller/promotions", { title: "Someone else's banner", destinationType: "store" }), 401, "UNAUTHORIZED");
+    expectCode(await volt.client.post("/seller/promotions", { title: "Wrong product", destinationType: "product", destinationId: made.sonar!.id }), 400, "BAD_REQUEST");
+    const rivalImage = await circuit.client.upload("banner");
+    expectCode(await volt.client.post("/seller/promotions", { title: "Borrowed photo", destinationType: "store", imageAssetId: rivalImage.id }), 400, "ASSET_INVALID");
+
+    // A store destination resolves to the seller's own storefront.
+    const storeBanner = await volt.client.ok("POST", "/seller/promotions", { title: "Visit our shop", destinationType: "store", isActive: true, startsAt: null, endsAt: null });
+    const home2 = await visitor.ok("GET", "/home");
+    expect(home2.banners.find((b: any) => b.id === storeBanner.id)).toMatchObject({ link: `/store/${volt.slug}` });
+
+    // Inactive promotions leave the homepage but stay visible in the console.
+    await volt.client.ok("PUT", `/seller/promotions/${created.id}`, { title: "DevKit week", subtitle: "Boards at half price", ctaLabel: "Shop now", destinationType: "product", destinationId: made.s3!.id, imageAssetId: image.id, isActive: false, startsAt: null, endsAt: null });
+    const home3 = await visitor.ok("GET", "/home");
+    expect(home3.banners.some((b: any) => b.id === created.id)).toBe(false);
+    expect((await volt.client.ok("GET", "/seller/promotions")).find((b: any) => b.id === created.id)).toMatchObject({ live: false });
+
+    await volt.client.ok("DELETE", `/seller/promotions/${created.id}`);
+    expect(await volt.client.ok("GET", "/seller/promotions")).toHaveLength(1);
+  });
 });

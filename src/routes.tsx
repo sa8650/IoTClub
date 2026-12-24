@@ -54,7 +54,7 @@ const routes: RouteObject[] = [{
       { errorElement: <Crash />, children: [
         { index: true, ...seller("Dashboard") }, { path: "verification", ...seller("Verification") }, { path: "products", ...seller("Products") }, { path: "products/new", ...seller("ProductEditor") }, { path: "products/:id", ...seller("ProductEditor") }, { path: "inventory", ...seller("Inventory") },
         { path: "orders", ...seller("Orders") }, { path: "orders/:id", ...seller("OrderDetail") }, { path: "messages", ...seller("Messages") }, { path: "messages/:id", ...seller("Messages") }, { path: "questions", ...seller("Questions") }, { path: "reviews", ...seller("Reviews") },
-        { path: "coupons", ...seller("Coupons") }, { path: "shipping", ...seller("Shipping") }, { path: "payments", ...seller("Payments") }, { path: "store", ...seller("StoreSettings") }, { path: "analytics", ...seller("Analytics") }, { path: "notifications", ...seller("Notifications") },
+        { path: "coupons", ...seller("Coupons") }, { path: "promotions", ...seller("Promotions") }, { path: "shipping", ...seller("Shipping") }, { path: "payments", ...seller("Payments") }, { path: "store", ...seller("StoreSettings") }, { path: "analytics", ...seller("Analytics") }, { path: "notifications", ...seller("Notifications") },
         { path: "*", element: <NotFound /> },
       ] },
     ] },

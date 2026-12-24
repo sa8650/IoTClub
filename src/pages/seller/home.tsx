@@ -1,4 +1,4 @@
-import { BadgeCheck, BarChart3, Bell, Boxes, CircleCheck, CircleDashed, CircleHelp, ClipboardList, CreditCard, LayoutDashboard, MessageSquare, Package, Settings, Star, Ticket, Truck } from "lucide-react";
+import { BadgeCheck, BarChart3, Bell, Boxes, CircleCheck, CircleDashed, CircleHelp, ClipboardList, CreditCard, LayoutDashboard, Megaphone, MessageSquare, Package, Settings, Star, Ticket, Truck } from "lucide-react";
 import { Link, Navigate, Outlet, useLocation } from "react-router";
 import { ScoreBreakdown, Status, TIER_LABEL } from "../../components/bits";
 import { WorkLayout } from "../../components/shell";
@@ -22,7 +22,7 @@ export function SellerLayout() {
   return (
     <WorkLayout title={user.store?.name || "Seller centre"} home="/seller" groups={[
       { items: orders ? [{ to: "/seller", label: "Overview", icon: LayoutDashboard, end: true }, { to: "/seller/orders", label: "Orders", icon: ClipboardList }] : [] },
-      { label: "Catalogue", items: approved ? [{ to: "/seller/products", label: "Products", icon: Package }, { to: "/seller/inventory", label: "Stock", icon: Boxes }, { to: "/seller/coupons", label: "Coupons", icon: Ticket }] : [] },
+      { label: "Catalogue", items: approved ? [{ to: "/seller/products", label: "Products", icon: Package }, { to: "/seller/inventory", label: "Stock", icon: Boxes }, { to: "/seller/coupons", label: "Coupons", icon: Ticket }, { to: "/seller/promotions", label: "Promotions", icon: Megaphone }] : [] },
       { label: "Customers", items: orders ? [{ to: "/seller/messages", label: "Messages", icon: MessageSquare, badge: session.counts.storeMessages }, { to: "/seller/questions", label: "Questions", icon: CircleHelp }, { to: "/seller/reviews", label: "Reviews", icon: Star }, { to: "/seller/analytics", label: "Analytics", icon: BarChart3 }] : [] },
       { label: "Store", items: [...(approved ? [{ to: "/seller/shipping", label: "Delivery areas", icon: Truck }, { to: "/seller/payments", label: "Payment methods", icon: CreditCard }, { to: "/seller/store", label: "Store page", icon: Settings }] : []), { to: "/seller/notifications", label: "Notifications", icon: Bell }, { to: "/seller/verification", label: "Verification", icon: BadgeCheck }] },
     ]}>

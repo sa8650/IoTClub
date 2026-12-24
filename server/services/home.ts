@@ -24,7 +24,20 @@ export async function homepage(c: Ctx, district: string, recentIds: string[]) {
   const [sections, banners] = await db.many<[Section, { id: string; title: string; subtitle: string; cta_label: string; link: string; image_key: string | null }]>(
     db.stmt("SELECT key, title, subtitle, item_limit FROM homepage_sections WHERE is_enabled = 1 ORDER BY position"),
     db.stmt(
-      "SELECT b.id, b.title, b.subtitle, b.cta_label, b.link, m.object_key image_key FROM homepage_banners b LEFT JOIN media_assets m ON m.id = b.image_asset_id WHERE b.is_active = 1 AND (b.starts_at IS NULL OR b.starts_at <= ?1) AND (b.ends_at IS NULL OR b.ends_at > ?1) ORDER BY b.position, b.created_at LIMIT 6", now),
+      `SELECT * FROM (
+         SELECT b.id, b.title, b.subtitle, b.cta_label, m.object_key image_key,
+                CASE WHEN b.destination_type = 'store' THEN '/store/' || st.slug
+                     WHEN b.destination_type = 'product' AND p.status = 'published' AND p.store_id = b.store_id THEN '/products/' || p.slug
+                     ELSE b.link END link,
+                b.seller_id IS NOT NULL is_seller, b.position, b.created_at
+         FROM homepage_banners b
+         LEFT JOIN media_assets m ON m.id = b.image_asset_id
+         LEFT JOIN seller_stores st ON st.id = b.store_id
+         LEFT JOIN products p ON p.id = b.destination_id
+         WHERE b.is_active = 1 AND b.status = 'approved'
+           AND (b.starts_at IS NULL OR b.starts_at <= ?1) AND (b.ends_at IS NULL OR b.ends_at > ?1)
+           AND (b.seller_id IS NULL OR (st.status = 'approved' AND EXISTS (SELECT 1 FROM users u WHERE u.id = b.seller_id AND u.status = 'active')))
+       ) WHERE link IS NOT NULL AND link <> '' ORDER BY is_seller, position, created_at LIMIT 10`, now),
   );
   const pool = 60;
   const queries: Record<string, (limit: number) => D1PreparedStatement> = {
@@ -48,9 +61,6 @@ export async function homepage(c: Ctx, district: string, recentIds: string[]) {
        WHERE ${PUBLIC_SQL} AND p.available_stock > 0) WHERE rn = 1 ORDER BY published_at DESC, seq DESC LIMIT ?`, n),
     featured_stores: () => db.stmt(`${STORE_CARD_SQL} LEFT JOIN homepage_section_items h ON h.item_id = s.id AND h.section_key = 'featured_stores' WHERE s.status = 'approved' AND (s.is_featured = 1 OR h.item_id IS NOT NULL) ORDER BY h.item_id IS NULL, h.position, score DESC, s.id LIMIT ${pool}`),
     top_sellers: (n) => db.stmt(`${STORE_CARD_SQL} WHERE s.status = 'approved' AND r.tier <> 'new' AND s.rating_count > 0 ORDER BY r.score DESC, s.rating_count DESC, s.id LIMIT ?`, n),
-    categories: (n) => db.stmt(
-      `SELECT c.id, c.name, c.slug, c.icon, c.description, (SELECT COUNT(*) FROM products p JOIN seller_stores s ON s.id = p.store_id JOIN categories k ON k.id = p.category_id WHERE ${PUBLIC_SQL} AND (k.id = c.id OR k.parent_id = c.id)) count
-       FROM categories c WHERE c.parent_id IS NULL AND c.is_active = 1 ORDER BY c.position LIMIT ?`, n),
   };
   const active = sections.filter((s) => queries[s.key] && !(s.key === "regional" && !shipsTo) && !(s.key === "recently_viewed" && !recentIds.length));
   const results = await db.many<Record<string, unknown>[]>(...active.map((s) => queries[s.key]!(s.item_limit)));
@@ -65,13 +75,13 @@ export async function homepage(c: Ctx, district: string, recentIds: string[]) {
     const rows = results[i] as Record<string, unknown>[];
     return { section: s, rows: s.key === "featured" || s.key === "featured_stores" ? rotate(rows, s.item_limit) : rows };
   });
-  const ids = chosen.filter(({ section }) => !isStore(section.key) && section.key !== "categories").flatMap(({ rows }) => rows.map((r) => r.id as string));
+  const ids = chosen.filter(({ section }) => !isStore(section.key)).flatMap(({ rows }) => rows.map((r) => r.id as string));
   const cards = new Map((await cardsByIds(db, [...new Set(ids)])).map((p) => [p.id, p]));
   return {
     banners: banners.map((b) => ({ id: b.id, title: b.title, subtitle: b.subtitle, ctaLabel: b.cta_label, link: b.link, image: mediaUrl(b.image_key) })),
     sections: chosen.map(({ section, rows }) => ({
       key: section.key, title: section.key === "regional" ? `Delivers to ${shipsTo}` : section.title, subtitle: section.subtitle,
-      ...(section.key === "categories" ? { categories: rows } : isStore(section.key) ? { stores: (rows as unknown as StoreCardRow[]).map(toStoreCard) } : { products: rows.map((r) => cards.get(r.id as string)).filter(Boolean) }),
-    })).filter((s) => ("categories" in s && s.categories!.length) || ("stores" in s && s.stores!.length) || ("products" in s && s.products!.length)),
+      ...(isStore(section.key) ? { stores: (rows as unknown as StoreCardRow[]).map(toStoreCard) } : { products: rows.map((r) => cards.get(r.id as string)).filter(Boolean) }),
+    })).filter((s) => ("stores" in s && s.stores!.length) || ("products" in s && s.products!.length)),
   };
 }

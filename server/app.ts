@@ -18,6 +18,7 @@ import { interaction } from "./routes/interaction";
 import { application } from "./routes/seller/application";
 import { orders } from "./routes/seller/orders";
 import { products } from "./routes/seller/products";
+import { promotions } from "./routes/seller/promotions";
 import { store } from "./routes/seller/store";
 import { storefront } from "./routes/storefront";
 import { scheduleMaintenance } from "./services/maintenance";
@@ -72,7 +73,7 @@ api.use("/admin/*", async (c, next) => {
   await next();
 });
 for (const router of [people, catalog, operations, platform]) api.route("/admin", router);
-for (const router of [application, products, orders, store]) api.route("/seller", router);
+for (const router of [application, products, promotions, orders, store]) api.route("/seller", router);
 api.route("/", storefront);
 api.route("/", checkout);
 api.route("/", interaction);

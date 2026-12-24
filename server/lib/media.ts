@@ -63,7 +63,7 @@ export function authorizeUpload(c: Ctx, purpose: UploadPurpose): void {
     purpose === "review" || purpose === "evidence" ||
     (["product", "delivery_proof"].includes(purpose) && user.storeStatus === "approved") ||
     (purpose === "store" && Boolean(user.storeId)) ||
-    (purpose === "banner" && hasPermission(user.permissions, "content.manage")) ||
+    (purpose === "banner" && (hasPermission(user.permissions, "content.manage") || user.storeStatus === "approved")) ||
     (purpose === "brand" && hasPermission(user.permissions, "catalog.manage"));
   if (!allowed) throw new AppError(403, "FORBIDDEN", "You cannot upload this kind of file.");
 }

@@ -139,8 +139,8 @@ export async function placeOrder(c: Ctx, input: CheckoutInput): Promise<{ invoic
   const rows: [string, string][] = [["Store", quote.store.name], ["Items", String(quote.itemCount)], ["Subtotal", formatMoney(quote.subtotal)], ...(quote.discount ? [["Coupon", `- ${formatMoney(quote.discount)}`] as [string, string]] : []), ["Delivery", formatMoney(shipping.fee)], ["Total", formatMoney(quote.total)], ["Payment", PAYMENT_METHOD_LABEL[input.paymentMethod]]];
   background(c, async () => {
     const to = input.email || user?.email;
-    if (to) await sendEmail(c, to, input.fullName, "orderPlaced", templates.orderPlaced(input.fullName, invoiceId, rows, orderPath(invoiceId, accessToken)));
-    await sendEmail(c, seller.email, quote.store!.name, "newOrder", templates.newOrder(quote.store!.name, invoiceId, rows, `/seller/orders/${orderId}`));
+    if (to) await sendEmail(c, to, input.fullName, "orderPlaced", templates.orderPlaced(input.fullName, invoiceId, rows, orderPath(invoiceId, accessToken)), { email: seller.email, name: quote.store!.name });
+    await sendEmail(c, seller.email, quote.store!.name, "newOrder", templates.newOrder(quote.store!.name, invoiceId, rows, `/seller/orders/${orderId}`), to ? { email: to, name: input.fullName } : undefined);
     await alertLowStock(db, orderId, seller.owner_id);
   });
   return { invoiceId, accessToken, duplicate: false };
@@ -173,13 +173,13 @@ async function guarded(db: Db, statements: D1PreparedStatement[]): Promise<void>
 
 export interface OrderCore {
   id: string; store_id: string; user_id: string | null; status: OrderStatus; customer_name: string; customer_email: string; checkout_key: string; total_minor: number; cancel_requested_at: number | null;
-  delivered_at: number | null; invoice_id: string; payment_id: string; payment_method: PaymentMethod; payment_status: PaymentStatus; refunded_minor: number; shipment_id: string; store_name: string; owner_id: string; return_window_days: number;
+  delivered_at: number | null; invoice_id: string; payment_id: string; payment_method: PaymentMethod; payment_status: PaymentStatus; refunded_minor: number; shipment_id: string; store_name: string; owner_id: string; seller_email: string; return_window_days: number;
 }
 export async function orderCore(db: Db, where: string, ...params: string[]): Promise<OrderCore> {
   const row = await db.one<OrderCore>(
     `SELECT o.id, o.store_id, o.user_id, o.status, o.customer_name, o.customer_email, o.checkout_key, o.total_minor, o.cancel_requested_at, o.delivered_at, i.id invoice_id, p.id payment_id, p.method payment_method,
-            p.status payment_status, p.refunded_minor, sh.id shipment_id, s.name store_name, s.owner_id, s.return_window_days
-     FROM orders o JOIN invoices i ON i.order_id = o.id JOIN payments p ON p.order_id = o.id JOIN shipments sh ON sh.order_id = o.id JOIN seller_stores s ON s.id = o.store_id WHERE ${where}`, ...params,
+            p.status payment_status, p.refunded_minor, sh.id shipment_id, s.name store_name, s.owner_id, u.email seller_email, s.return_window_days
+     FROM orders o JOIN invoices i ON i.order_id = o.id JOIN payments p ON p.order_id = o.id JOIN shipments sh ON sh.order_id = o.id JOIN seller_stores s ON s.id = o.store_id JOIN users u ON u.id = s.owner_id WHERE ${where}`, ...params,
   );
   if (!row) throw notFound("Order");
   return row;
@@ -189,7 +189,7 @@ export async function orderCore(db: Db, where: string, ...params: string[]): Pro
 export async function tellBuyer(c: Ctx, o: OrderCore, heading: string, line: string, rows: [string, string][] = [], emailToo = true): Promise<void> {
   const token = o.user_id ? null : await orderAccess(c, o.checkout_key);
   if (o.user_id) await c.var.db.batch([notifyStmt(c.var.db, o.user_id, "customer", { kind: "order_update", title: `${heading}: ${o.invoice_id}`, body: line, link: `/orders/${o.invoice_id}` })]);
-  if (emailToo && o.customer_email) await sendEmail(c, o.customer_email, o.customer_name, "orderUpdate", templates.orderUpdate(o.customer_name, o.invoice_id, heading, line, rows, orderPath(o.invoice_id, token)));
+  if (emailToo && o.customer_email) await sendEmail(c, o.customer_email, o.customer_name, "orderUpdate", templates.orderUpdate(o.customer_name, o.invoice_id, heading, line, rows, orderPath(o.invoice_id, token)), { email: o.seller_email, name: o.store_name });
 }
 
 export async function refreshAfterOrder(db: Db, o: { id: string; store_id: string }, reason: string): Promise<void> {
