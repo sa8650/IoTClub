@@ -10,27 +10,30 @@ A marketplace for microcontrollers, sensors, modules and mini PCs in Bangladesh.
 | --- | --- |
 | Website | React 19, Vite, Tailwind CSS |
 | API | Hono, in one Cloudflare Pages Function |
-| Database | One Cloudflare D1 database: `iotclub`, binding `DB` |
-| Files | One Cloudflare R2 bucket: `iotclub-storage`, binding `STORAGE` |
+| Database | One Cloudflare D1 database, binding `DB` |
+| Files | One Cloudflare R2 bucket, binding `STORAGE` |
 | Email | Brevo |
-| Deployment | GitHub Actions to Cloudflare Pages |
+| Deployment | Cloudflare Pages, connected to this repository |
 
 The bucket holds product photos, identity documents, payment proofs and return photos. Product, store, review, banner and brand photos are public at `/media/`. Everything else is private and is sent only after a permission check. [How it works](docs/ARCHITECTURE.md) has the details.
 
-## Where each setting lives
+## GitHub and Cloudflare
+
+This repository holds source code, migrations and documentation. It holds no production settings: no database ID, bucket name, account ID or key. Keep it that way, because it is public.
 
 | Kind | Where | What |
 | --- | --- | --- |
-| Bindings and fixed values | `wrangler.toml` | The database, the bucket, `APP_ENVIRONMENT`, `PASSWORD_HASH_PROFILE` |
-| Secrets of the site | Cloudflare Pages | `SESSION_SECRET`, `BREVO_API_KEY`, and `ADMIN_SETUP_TOKEN` until the first administrator exists |
-| Secrets for deploying | GitHub Actions | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` |
+| Bindings | Cloudflare Pages, Settings, Bindings | `DB` (D1 database), `STORAGE` (R2 bucket) |
+| Secrets | Cloudflare Pages, Settings, Variables and Secrets | `SESSION_SECRET`, `BREVO_API_KEY`, and `ADMIN_SETUP_TOKEN` until the first administrator exists |
 | Everything else | Admin, Settings | Email sender, site name, support contact, search engine texts, periods |
 
-`wrangler.toml` is the only source for bindings. Do not add them in the Cloudflare dashboard. The site uses whichever address it is opened on, so its own address is not a setting.
+The code only knows the names `DB` and `STORAGE`. `wrangler.toml` gives local development and the tests an empty database and bucket with these names, and Cloudflare Pages skips it. The site uses whichever address it is opened on, so its own address is not a setting.
 
 ## Deployment
 
-Every change on `main` starts the workflow in `.github/workflows/deploy.yml`. It builds and tests the site, applies new database migrations, and then deploys. If a step fails, the live site stays as it was. Pull requests run the build and the tests only.
+Cloudflare Pages is connected to this repository. It builds and deploys every change on `main` by itself. GitHub Actions only runs the build and the tests.
+
+**A successful deployment does not update the database.** New files in `migrations` are run in the D1 Console of the Cloudflare dashboard, before the change is merged. `/setup` and Admin, Setup status name every file that the connected database still needs. [The guide](docs/DEPLOYMENT.md#7-create-the-database-tables) shows how.
 
 ## First administrator and email
 
@@ -63,7 +66,7 @@ Without a Brevo key, verification codes are printed in the terminal. The demo da
 | `npm run dev:web` | Client with hot reload; sends `/api` and `/media` to port 8788 |
 | `npm run build` | Type check and production build into `dist` |
 | `npm test` | API tests against a real local D1 and R2 |
-| `npm run check:migrations` | Applies every migration to an empty database and checks the result |
+| `npm run check:migrations` | Applies every migration to an empty database and checks that each file can be pasted into the D1 Console |
 
 | Path | Contents |
 | --- | --- |

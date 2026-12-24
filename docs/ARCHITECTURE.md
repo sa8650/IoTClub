@@ -12,7 +12,7 @@ Unknown addresses return a real 404 with the app shell.
 
 ## Storage
 
-There is one D1 database (`DB`) and one R2 bucket (`STORAGE`), both named in `wrangler.toml`. The first part of a file's key decides who may read it:
+There is one D1 database (`DB`) and one R2 bucket (`STORAGE`). Which ones is chosen in the Cloudflare Pages settings; the code only uses these two binding names. The first part of a file's key decides who may read it:
 
 | Folder | Contents | Who can read it |
 | --- | --- | --- |
@@ -32,9 +32,16 @@ The site takes its own address from each request, so links and share data are ri
 
 ## Deployment
 
-`.github/workflows/deploy.yml` checks the Cloudflare setup (`scripts/check-deploy.mjs`), builds, tests, applies migrations and deploys, in this order. It refuses to run while Cloudflare also deploys `main` by itself, because such a deployment would not wait for the migrations.
+Cloudflare Pages builds and deploys `main`. `.github/workflows/checks.yml` only builds and tests.
 
-A migration runs while the previous version is still live. Add columns and tables first, and remove old ones in a later release.
+`wrangler.toml` is for local development and tests. Pages skips it because it has no `pages_build_output_dir`. With that key, the file would replace the bindings and variables from the dashboard.
+
+A Pages build has no access to the database, so it cannot run migrations. They are pasted into the D1 Console, before the code that needs them is merged. Rules for a new one:
+
+- It runs while the previous version is still live. Add columns and tables first, and remove old ones in a later release.
+- Never change a file that has already run. Add a new one.
+- Add a line to `server/lib/migrations.ts`. The setup pages use it to report files that have not run, and a test fails without it.
+- No comments, and no semicolon inside a text value. `npm run check:migrations` checks both.
 
 ## Rules worth knowing before you change something
 
