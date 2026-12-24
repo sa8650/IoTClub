@@ -141,22 +141,39 @@ store.delete("/shipping/:id", async (c) => {
 
 // ---------------------------------------------------------------- payments
 
-store.get("/payment-methods", async (c) => c.json(await c.var.db.all(
-  "SELECT method, account_type accountType, account_name accountName, account_number accountNumber, instructions, requires_reference requiresReference, is_enabled isEnabled FROM seller_payment_methods WHERE store_id = ?", requireApprovedStore(c).storeId)));
+store.get("/payment-methods", async (c) => {
+  const { storeId } = requireApprovedStore(c);
+  const [methods, cod] = await c.var.db.many<[{ method: string; accountType: string; accountName: string; accountNumber: string; instructions: string; requiresReference: number; isEnabled: number }, { mode: string; minor: number }]>(
+    c.var.db.stmt("SELECT method, account_type accountType, account_name accountName, account_number accountNumber, instructions, requires_reference requiresReference, is_enabled isEnabled FROM seller_payment_methods WHERE store_id = ?", storeId),
+    c.var.db.stmt("SELECT cod_advance_mode mode, cod_advance_minor minor FROM seller_stores WHERE id = ?", storeId),
+  );
+  return c.json({ methods, codAdvance: { mode: cod[0]!.mode, minor: cod[0]!.minor } });
+});
 store.put("/payment-methods/:method", async (c) => {
   const user = requireApprovedStore(c);
   const method = z.enum(["cod", "bkash", "nagad", "rocket"]).safeParse(c.req.param("method"));
   if (!method.success) throw notFound("Payment method");
   const cod = method.data === "cod";
   const base = { instructions: optionalText(600), isEnabled: z.boolean() };
-  // Cash on delivery is available at every store, so only its instructions can change.
-  const body = cod ? { ...(await readBody(c, z.object(base))), accountType: "none", accountName: "", accountNumber: "", requiresReference: false, isEnabled: true }
+  // Cash on delivery is available at every store; its instructions and the optional advance are what change.
+  const body = cod
+    ? { ...(await readBody(c, z.object({ ...base, advanceMode: z.enum(["none", "delivery", "custom"]).default("none"), advanceMinor: minor.default(0) }))), accountType: "none", accountName: "", accountNumber: "", requiresReference: false, isEnabled: true }
     : await readBody(c, z.object({ ...base, accountType: z.enum(["personal", "merchant", "agent"]), accountName: text("Account name", 2, 80), accountNumber: phone, requiresReference: z.boolean().default(true) }));
+  const advance = body as { advanceMode: "none" | "delivery" | "custom"; advanceMinor: number };
+  if (cod) {
+    // "none" and "delivery" store no fixed amount; a custom advance starts at ৳1 and is capped at 50% of each order at checkout.
+    if (advance.advanceMode === "none" || advance.advanceMode === "delivery") advance.advanceMinor = 0;
+    else if (advance.advanceMinor < 100) throw badRequest("Enter an advance of at least ৳1, or switch the advance off.", "ADVANCE_TOO_SMALL");
+  }
   const now = Date.now();
-  await c.var.db.run(
-    `INSERT INTO seller_payment_methods (id, store_id, method, account_type, account_name, account_number, instructions, requires_reference, is_enabled, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)
-     ON CONFLICT (store_id, method) DO UPDATE SET account_type = excluded.account_type, account_name = excluded.account_name, account_number = excluded.account_number, instructions = excluded.instructions, requires_reference = excluded.requires_reference, is_enabled = excluded.is_enabled, updated_at = excluded.updated_at`,
-    newId("spm"), user.storeId, method.data, body.accountType, body.accountName, body.accountNumber, body.instructions, body.requiresReference, body.isEnabled, now, now);
+  const statements = [
+    c.var.db.stmt(
+      `INSERT INTO seller_payment_methods (id, store_id, method, account_type, account_name, account_number, instructions, requires_reference, is_enabled, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)
+       ON CONFLICT (store_id, method) DO UPDATE SET account_type = excluded.account_type, account_name = excluded.account_name, account_number = excluded.account_number, instructions = excluded.instructions, requires_reference = excluded.requires_reference, is_enabled = excluded.is_enabled, updated_at = excluded.updated_at`,
+      newId("spm"), user.storeId, method.data, body.accountType, body.accountName, body.accountNumber, body.instructions, body.requiresReference, body.isEnabled, now, now),
+    ...(cod ? [c.var.db.stmt("UPDATE seller_stores SET cod_advance_mode = ?, cod_advance_minor = ?, updated_at = ? WHERE id = ?", advance.advanceMode, advance.advanceMinor, now, user.storeId)] : []),
+  ];
+  await c.var.db.batch(statements);
   return c.json({ ok: true });
 });
 

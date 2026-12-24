@@ -162,19 +162,35 @@ export function Shipping() {
 // ----------------------------------------------------------------- payments
 
 interface Method { method: PaymentMethod; accountType: string; accountName: string; accountNumber: string; instructions: string; requiresReference: number; isEnabled: number }
-function MethodForm({ method, saved, done }: { method: PaymentMethod; saved?: Method; done: Done }) {
+interface CodAdvance { mode: string; minor: number }
+function MethodForm({ method, saved, codAdvance, done }: { method: PaymentMethod; saved?: Method; codAdvance?: CodAdvance; done: Done }) {
   const { user } = useSession();
   const toast = useToast();
   const cod = method === "cod";
-  const form = useForm({ accountType: saved?.accountType && saved.accountType !== "none" ? saved.accountType : "personal", accountName: saved?.accountName ?? user?.store?.name ?? "", accountNumber: saved?.accountNumber ?? "", instructions: saved?.instructions ?? "", requiresReference: saved ? Boolean(saved.requiresReference) : true, isEnabled: saved ? Boolean(saved.isEnabled) : true });
+  const form = useForm({ accountType: saved?.accountType && saved.accountType !== "none" ? saved.accountType : "personal", accountName: saved?.accountName ?? user?.store?.name ?? "", accountNumber: saved?.accountNumber ?? "", instructions: saved?.instructions ?? "", requiresReference: saved ? Boolean(saved.requiresReference) : true, isEnabled: saved ? Boolean(saved.isEnabled) : true, advanceMode: codAdvance?.mode ?? "none", advanceTaka: String(Math.round((codAdvance?.minor ?? 0) / 100)) });
   const v = form.values;
   return (
     <Panel title={PAYMENT_METHOD_LABEL[method]} action={cod ? <Badge tone="good">Always on</Badge> : <Badge tone={saved?.isEnabled ? "good" : "neutral"}>{!saved ? "Not set up" : saved.isEnabled ? "On" : "Off"}</Badge>}>
-      <form className="space-y-4" onSubmit={form.submit(async (x) => { await api.put(`/seller/payment-methods/${method}`, cod ? { instructions: x.instructions, isEnabled: true } : x); toast(`${PAYMENT_METHOD_LABEL[method]} saved`); await done(); })}>
+      <form className="space-y-4" onSubmit={form.submit(async (x) => {
+        await api.put(`/seller/payment-methods/${method}`, cod
+          ? { instructions: x.instructions, isEnabled: true, advanceMode: x.advanceMode, advanceMinor: (whole(x.advanceTaka, "The advance amount") ?? 0) * 100 }
+          : x);
+        toast(`${PAYMENT_METHOD_LABEL[method]} saved`); await done();
+      })}>
         <FormError message={form.message} />
         {!cod && <><div className="grid gap-4 sm:grid-cols-3"><Select label="Account type" options={{ personal: "Personal", merchant: "Merchant", agent: "Agent" }} {...form.text("accountType")} /><Input label="Account name" {...form.text("accountName")} /><Input label="Number" type="tel" inputMode="tel" placeholder="01XXXXXXXXX" {...form.text("accountNumber")} /></div>
           <Tick checked={v.requiresReference} onChange={(e) => form.set("requiresReference", e.target.checked)} hint="Otherwise customers can send it later from the order page.">Ask for the transaction ID at checkout</Tick></>}
         <Textarea label="Instructions" optional rows={2} placeholder={cod ? "Please keep the exact amount ready." : "Use Send Money, not Payment."} {...form.text("instructions")} />
+        {cod && (
+          <div className="space-y-3 border-t pt-4">
+            <div>
+              <p className="text-sm font-medium">Advance on cash-on-delivery orders</p>
+              <p className="mt-0.5 text-sm text-muted">The buyer pays the advance with one of your wallet methods below and you confirm it before accepting the order.</p>
+            </div>
+            <Select label="Customers pay up front" options={{ none: "No advance", delivery: "The delivery charge in advance", custom: "A fixed amount I choose" }} {...form.text("advanceMode")} />
+            {v.advanceMode === "custom" && <Input label="Advance amount" suffix="৳" inputMode="numeric" hint="At least ৳1. The checkout never takes more than half of the order total." {...form.text("advanceTaka")} />}
+          </div>
+        )}
         {!cod && <Switch label="Offer this at checkout" checked={v.isEnabled} onChange={(x) => form.set("isEnabled", x)} />}
         <Button type="submit" busy={form.busy}>Save</Button>
       </form>
@@ -183,8 +199,8 @@ function MethodForm({ method, saved, done }: { method: PaymentMethod; saved?: Me
 }
 export function Payments() {
   useTitle("Payment methods");
-  const list = useApi<Method[]>("/seller/payment-methods");
-  return <div className="max-w-3xl"><PageHead title="Payment methods">Customers pay you directly. Check each transaction ID in your wallet app before you confirm the payment.</PageHead><Load of={list}>{(d) => <div className="space-y-5">{(["cod", "bkash", "nagad", "rocket"] as const).map((m) => <MethodForm key={m} method={m} saved={d.find((x) => x.method === m)} done={list.reload} />)}</div>}</Load></div>;
+  const list = useApi<{ methods: Method[]; codAdvance: CodAdvance }>("/seller/payment-methods");
+  return <div className="max-w-3xl"><PageHead title="Payment methods">Customers pay you directly. Check each transaction ID in your wallet app before you confirm the payment.</PageHead><Load of={list}>{(d) => <div className="space-y-5">{(["cod", "bkash", "nagad", "rocket"] as const).map((m) => <MethodForm key={m} method={m} saved={d.methods.find((x) => x.method === m)} codAdvance={d.codAdvance} done={list.reload} />)}</div>}</Load></div>;
 }
 
 // --------------------------------------------------------------- store page

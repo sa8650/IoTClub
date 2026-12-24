@@ -87,7 +87,32 @@ function PaymentPanel({ o, update }: { o: OrderView; update: Update }) {
     const note = await ask({ title: PAY_LABEL[status]!, body: bodies[status], confirm: PAY_LABEL[status]!, input: { label: status === "failed" ? "What is wrong?" : "Note (optional)", required: status === "failed", min: status === "failed" ? 3 : undefined } });
     if (note !== null) await run(async () => update(await api.post<OrderView>(`/seller/orders/${o.id}/payment`, { status, note })));
   };
-  return <Panel title="Payment"><PaymentFacts o={o} />{allowed.length > 0 && <div className="mt-4 flex flex-wrap gap-2 border-t pt-4">{allowed.map((s, i) => <Button key={s} tone={i === 0 && s !== "refunded" ? "primary" : "plain"} disabled={busy} onClick={() => void change(s)}>{PAY_LABEL[s]}</Button>)}</div>}</Panel>;
+  const advance = o.payment.advance;
+  const advanceDue = (advance?.minor ?? 0) > 0 && ["pending", "awaiting_verification"].includes(advance!.status);
+  const decideAdvance = async (decision: "verified" | "failed") => {
+    const note = await ask({
+      title: decision === "verified" ? "Confirm the advance payment" : "Advance not received",
+      body: decision === "verified"
+        ? `Confirm that ${money(advance!.minor)} arrived in your ${PAYMENT_METHOD_LABEL[advance!.method as PaymentMethod] ?? "wallet"} account. The customer is told at once and you can accept the order.`
+        : "The customer is asked to send the transaction ID again.",
+      confirm: decision === "verified" ? "Advance received" : "Not received",
+      input: { label: decision === "failed" ? "What is wrong?" : "Note (optional)", required: decision === "failed", min: decision === "failed" ? 3 : undefined },
+    });
+    if (note !== null) await run(async () => update(await api.post<OrderView>(`/seller/orders/${o.id}/advance`, { decision, note })));
+  };
+  return <Panel title="Payment">
+    <PaymentFacts o={o} />
+    {advanceDue && (
+      <div className="mt-4 space-y-2 border-t pt-4">
+        <p className="text-sm text-muted">The customer owes a {money(advance!.minor)} advance before this order can be accepted or dispatched.</p>
+        <div className="flex flex-wrap gap-2">
+          <Button tone="primary" disabled={busy} onClick={() => void decideAdvance("verified")}>Advance received</Button>
+          <Button disabled={busy} onClick={() => void decideAdvance("failed")}>Advance not received</Button>
+        </div>
+      </div>
+    )}
+    {allowed.length > 0 && <div className="mt-4 flex flex-wrap gap-2 border-t pt-4">{allowed.map((s, i) => <Button key={s} tone={i === 0 && s !== "refunded" ? "primary" : "plain"} disabled={busy} onClick={() => void change(s)}>{PAY_LABEL[s]}</Button>)}</div>}
+  </Panel>;
 }
 function ShipmentPanel({ o, update }: { o: OrderView; update: Update }) {
   const [edit, setEdit] = useState(false);

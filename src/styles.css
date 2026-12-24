@@ -105,6 +105,11 @@
 
 @keyframes drop { from { opacity: 0; transform: translateY(8px); } }
 @keyframes slide { from { transform: translateX(-100%); } }
+@keyframes marquee { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+.marquee { display: inline-flex; white-space: nowrap; }
+@media (prefers-reduced-motion: no-preference) {
+  .marquee { animation: marquee 32s linear infinite; }
+}
 @media (prefers-reduced-motion: no-preference) {
   .enter { animation: drop 160ms ease-out; }
   .enter-left { animation: slide 180ms ease-out; }

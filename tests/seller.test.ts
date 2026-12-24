@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { buy, expectCode, fillApplication, listProduct, openShop, png, signUp, superAdmin, World, type Client, type Shop } from "./harness";
+import { buy, expectCode, fillApplication, listProduct, openShop, png, signUp, storeInfo, superAdmin, World, type Client, type Shop } from "./harness";
 
 let w: World;
 let admin: Client;
@@ -202,5 +202,30 @@ describe("suspension", () => {
     expect((await guest.get(`/products/${p.slug}`)).status).toBe(404);
     expect((await guest.post("/cart/items", { variantId: p.variantId })).status).toBe(404);
     expect((await guest.ok("GET", "/products?q=suspended")).items).toEqual([]);
+  });
+});
+
+describe("identity checks the admin can switch off", () => {
+  const FULL = { requireIdentity: true, requirePersonal: true, requireNidNumber: true, requireNidFront: true, requireNidBack: true, requireSelfie: false, requireTradeLicense: false, requireExtraDocuments: false };
+  const OFF = { ...FULL, requireIdentity: false, requirePersonal: false, requireNidNumber: false, requireNidFront: false, requireNidBack: false };
+  it("lets a seller submit without identity details when the marketplace does not require them", async () => {
+    await admin.ok("PUT", "/admin/settings/verification", OFF);
+    try {
+      const light = await signUp(w, "light@shop.test");
+      await light.ok("POST", "/seller/application", {});
+      await light.ok("PUT", "/seller/application/store", storeInfo("Quick Parts"));
+      // No consent tick, no personal details, no NID, no documents: the settings say they are not needed.
+      await light.ok("POST", "/seller/application/submit", { accurate: true });
+      const state = await light.ok("GET", "/seller/application");
+      expect(state.requirements.requireIdentity).toBe(false);
+      expect(state.store.status).toBe("submitted");
+    } finally {
+      await admin.ok("PUT", "/admin/settings/verification", FULL);
+    }
+    const strict = await signUp(w, "strict@shop.test");
+    await strict.ok("POST", "/seller/application", {});
+    await strict.ok("PUT", "/seller/application/store", storeInfo("Strict Parts"));
+    expectCode(await strict.post("/seller/application/submit", { consent: true, accurate: true }), 400, "APPLICATION_INCOMPLETE");
+    expect((await strict.ok("GET", "/seller/application")).requirements.requireIdentity).toBe(true);
   });
 });

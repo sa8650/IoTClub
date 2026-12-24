@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp, CircleCheck, CircleDashed, LayoutTemplate, Mail, Plus, ScrollText, X } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
-import type { EmailSettings, PolicySettings, SeoSettings, SiteSettings } from "../../../shared/settings";
+import type { EmailSettings, PolicySettings, SeoSettings, SiteSettings, VerificationSettings } from "../../../shared/settings";
 import { humanize, OneImage, Photo, Status } from "../../components/bits";
 import { Badge, Button, cx, Dialog, Empty, Facts, FormError, IconButton, Input, LinkButton, Load, Note, PageHead, Pager, Panel, Pick, SearchBox, Select, Switch, Table, Textarea, Tick, useAction, useAsk, useFilters, useForm, useToast } from "../../components/ui";
 import { api, query } from "../../lib/api";
@@ -297,12 +297,35 @@ function PolicyForm({ s, done }: { s: PolicySettings; done: Done }) {
     </Panel>
   );
 }
+const VERIFY_FIELDS: [keyof VerificationSettings, string][] = [
+  ["requirePersonal", "Name and date of birth"], ["requireNidNumber", "NID number"], ["requireNidFront", "NID photo, front"], ["requireNidBack", "NID photo, back"],
+  ["requireSelfie", "Selfie holding the NID"], ["requireTradeLicense", "Trade licence"], ["requireExtraDocuments", "At least one supporting document"],
+];
+function VerificationForm({ s, done }: { s: VerificationSettings; done: Done }) {
+  const form = useForm({ ...s });
+  const toast = useToast();
+  return (
+    <Panel title="New store identity checks">
+      <form className="space-y-4" onSubmit={form.submit(async (x) => { await api.put("/admin/settings/verification", x); toast("Verification requirements saved"); await done(); })}>
+        <FormError message={form.message} />
+        <Switch label="Require identity checks when a seller creates a store" hint="Off: sellers open a store with just their store details. On: the seller must send the details and documents ticked below before the application can go out." checked={form.values.requireIdentity} onChange={(x) => form.set("requireIdentity", x)} />
+        {form.values.requireIdentity && (
+          <div className="grid gap-x-6 gap-y-2 sm:grid-cols-2">
+            {VERIFY_FIELDS.map(([key, label]) => <Tick key={key} checked={form.values[key]} onChange={(e) => form.set(key, e.target.checked)}>{label}</Tick>)}
+          </div>
+        )}
+        <p className="text-sm text-muted">Documents go into the private, encrypted store - never a public link. Turning a check off never deletes what sellers already sent.</p>
+        <Button type="submit" tone="primary" busy={form.busy}>Save requirements</Button>
+      </form>
+    </Panel>
+  );
+}
 export function Settings() {
   useTitle("Settings");
-  const data = useApi<{ site: SiteSettings; email: EmailSettings; seo: SeoSettings; policy: PolicySettings }>("/admin/settings");
+  const data = useApi<{ site: SiteSettings; email: EmailSettings; seo: SeoSettings; policy: PolicySettings; verification: VerificationSettings }>("/admin/settings");
   const { refresh } = useSession();
   const done = async () => { await Promise.all([data.reload(), refresh()]); };
-  return <div className="max-w-3xl space-y-6"><PageHead title="Settings" /><Load of={data}>{(d) => <><SiteForm s={d.site} done={done} /><EmailForm s={d.email} done={done} /><SeoForm s={d.seo} done={done} /><PolicyForm s={d.policy} done={done} /></>}</Load></div>;
+  return <div className="max-w-3xl space-y-6"><PageHead title="Settings" /><Load of={data}>{(d) => <><SiteForm s={d.site} done={done} /><EmailForm s={d.email} done={done} /><SeoForm s={d.seo} done={done} /><PolicyForm s={d.policy} done={done} /><VerificationForm s={d.verification} done={done} /></>}</Load></div>;
 }
 
 // ---------------------------------------------------------------- security

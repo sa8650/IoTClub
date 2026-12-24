@@ -7,7 +7,7 @@ import { AddressBlock, InvoicePaper, OrderItems, OrderTotals, PaymentFacts, Prin
 import { MessageSeller } from "../../components/social";
 import { Button, buttonClass, cx, Dialog, FormError, Input, LinkButton, Load, Note, PageHead, Panel, Select, Stars, Textarea, useAction, useAsk, useForm, useToast } from "../../components/ui";
 import { api, orderTokens } from "../../lib/api";
-import { date, dateTime } from "../../lib/format";
+import { date, dateTime, money } from "../../lib/format";
 import { useApi, useTitle } from "../../lib/hooks";
 import { useSession } from "../../lib/session";
 import type { OrderItem, OrderView } from "../../lib/types";
@@ -16,17 +16,33 @@ import { WalletDetails } from "./checkout";
 type Change = (o?: unknown) => Promise<void>;
 
 function PaymentReference({ o, done }: { o: OrderView; done: Change }) {
-  const form = useForm({ transactionReference: "", senderNumber: o.payment.senderNumber });
-  const failed = o.payment.status === "failed";
-  if (o.payment.method === "cod" || o.status === "cancelled" || !["awaiting_verification", "pending", "failed"].includes(o.payment.status)) return null;
-  if (o.payment.reference && !failed) return <Note className="mt-4">The seller is checking your payment. You will get a notification when it is confirmed.</Note>;
+  const advance = o.payment.advance;
+  const isAdvance = o.payment.method === "cod" && (advance?.minor ?? 0) > 0;
+  const status = isAdvance ? advance!.status : o.payment.status;
+  const reference = (isAdvance ? advance?.reference : o.payment.reference) ?? "";
+  const failed = status === "failed";
+  const form = useForm({ transactionReference: reference, senderNumber: (isAdvance ? advance?.senderNumber : o.payment.senderNumber) ?? "" });
+  if (o.status === "cancelled") return null;
+  if (isAdvance) {
+    if (status === "awaiting_verification") return <Note className="mt-4">The seller is checking your advance of {money(advance!.minor)}. You will get a notification when it is confirmed.</Note>;
+    if (!["pending", "failed"].includes(status)) return null;
+  } else {
+    if (o.payment.method === "cod" || !["awaiting_verification", "pending", "failed"].includes(o.payment.status)) return null;
+    if (reference && !failed) return <Note className="mt-4">The seller is checking your payment. You will get a notification when it is confirmed.</Note>;
+  }
   return (
     <form onSubmit={form.submit(async (v) => { await api.post(`/orders/${o.invoiceId}/payment-reference`, v); await done(); })} className="mt-4 space-y-4 border-t pt-4">
-      {failed && <Note tone="danger" title="The seller could not confirm this payment">{o.payment.events.filter((e) => e.toStatus === "failed").at(-1)?.note || "Check the transaction ID and send it again."}</Note>}
-      <WalletDetails m={{ method: o.payment.method, ...o.payment.account }} amount={o.total} />
+      {failed && <Note tone="danger" title={isAdvance ? "The seller could not confirm this advance" : "The seller could not confirm this payment"}>{o.payment.events.filter((e) => e.toStatus === "failed").at(-1)?.note || "Check the transaction ID and send it again."}</Note>}
+      {isAdvance ? (
+        <div className="rounded-ctl bg-sunken p-3.5 text-sm">
+          <p>Pay the advance of <strong>{money(advance!.minor)}</strong> to the store's wallet number shown when you ordered, then enter the transaction ID here. The rest, {money(o.total - advance!.minor)}, is paid on delivery.</p>
+        </div>
+      ) : (
+        <WalletDetails m={{ method: o.payment.method, ...o.payment.account }} amount={o.total} />
+      )}
       <FormError message={form.message} />
       <div className="grid gap-4 sm:grid-cols-2"><Input label="Transaction ID" className="font-mono" autoCapitalize="characters" {...form.text("transactionReference")} /><Input label="Number you paid from" optional type="tel" {...form.text("senderNumber")} /></div>
-      <Button type="submit" tone="primary" busy={form.busy}>Send transaction ID</Button>
+      <Button type="submit" tone="primary" busy={form.busy}>{isAdvance ? "Send advance transaction ID" : "Send transaction ID"}</Button>
     </form>
   );
 }

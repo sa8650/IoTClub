@@ -65,14 +65,25 @@ checkout.get("/checkout", async (c) => {
   const methods = quote.store ? await c.var.db.all<{ method: string }>(
     "SELECT method, account_type accountType, account_name accountName, account_number accountNumber, instructions, requires_reference requiresReference FROM seller_payment_methods WHERE store_id = ? AND is_enabled = 1 ORDER BY method <> 'cod', method", quote.store.id) : [];
   if (quote.store && !methods.some((m) => m.method === "cod")) methods.unshift({ method: "cod", accountType: "none", accountName: "", accountNumber: "", instructions: "", requiresReference: 0 } as { method: string });
+  // What the seller requires up front on a cash-on-delivery order, capped at half the total.
+  let codAdvance = { mode: "none", amount: 0 };
+  if (quote.store) {
+    const cfg = (await c.var.db.one<{ mode: string; minor: number }>("SELECT cod_advance_mode mode, cod_advance_minor minor FROM seller_stores WHERE id = ?", quote.store.id))!;
+    const shippingFee = (quote.shipping.find((s) => s.service === destination(c).service) ?? quote.shipping[0])?.fee ?? 0;
+    const charged = cfg.mode === "delivery" ? shippingFee : cfg.mode === "custom" ? Math.min(cfg.minor, Math.floor(quote.total / 2)) : 0;
+    codAdvance = { mode: cfg.mode, amount: charged };
+  }
   const { buyerKey: _, ...rest } = { buyerKey: "", ...quote };
-  return c.json({ quote: rest, methods });
+  return c.json({ quote: rest, methods, codAdvance });
 });
 
 checkout.post("/checkout", async (c) => {
   const body = await readBody(c, z.object({
     idempotencyKey: z.string().regex(/^[\w-]{16,64}$/), address: deliveryAddress, email: optionalEmail, service: z.enum(["standard", "express"]), paymentMethod: z.enum(["cod", "bkash", "nagad", "rocket"]),
     transactionReference: z.string().trim().max(40).regex(/^[\w-]*$/, "Transaction IDs contain only letters and numbers.").optional().default(""), senderNumber: optionalPhone, expectedTotal: z.number().int().nonnegative(),
+    advanceMethod: z.enum(["", "bkash", "nagad", "rocket"]).default(""),
+    advanceReference: z.string().trim().max(40).regex(/^[\w-]*$/, "Transaction IDs contain only letters and numbers.").optional().default(""),
+    advanceSenderNumber: optionalPhone,
   }));
   if (!c.var.user && !(await getSettings(c.var.db)).site.allowGuestCheckout) throw forbidden("Sign in to place an order.", "GUEST_CHECKOUT_DISABLED");
   await limit(c, "checkout", c.var.user?.id ?? body.address.phone);
@@ -138,9 +149,23 @@ checkout.post("/orders/:invoiceId/cancel", async (c) => {
 checkout.post("/orders/:invoiceId/payment-reference", async (c) => {
   const o = await buyerOrder(c);
   const body = await readBody(c, z.object({ transactionReference: text("Transaction ID", 4, 40).regex(/^[\w-]+$/, "Transaction IDs contain only letters and numbers.").toUpperCase(), senderNumber: optionalPhone }));
-  if (o.payment_method === "cod" || !["pending", "failed"].includes(o.payment_status) || o.status === "cancelled") throw conflict("This payment does not need a transaction ID right now.", "INVALID_TRANSITION");
   const { db } = c.var;
-  if (await db.one("SELECT 1 FROM payments p JOIN orders x ON x.id = p.order_id WHERE p.transaction_reference = ? AND p.method = ? AND x.store_id = ? AND p.id <> ? AND p.status <> 'failed'", body.transactionReference, o.payment_method, o.store_id, o.payment_id)) throw conflict("This transaction ID was already used for another order.", "REFERENCE_USED");
+  const referenceTaken = (reference: string) =>
+    db.one<{ n: number }>("SELECT COUNT(*) n FROM payments p JOIN orders x ON x.id = p.order_id WHERE (p.transaction_reference = ?1 OR p.advance_reference = ?1) AND x.store_id = ?2 AND p.id <> ?3 AND p.status <> 'failed'", reference, o.store_id, o.payment_id);
+  // Cash on delivery: this submits the advance the seller requires before dispatch.
+  if (o.payment_method === "cod") {
+    if ((o.advance_minor ?? 0) <= 0 || !["pending", "failed"].includes(o.advance_status ?? "none") || o.status === "cancelled") throw conflict("This payment does not need a transaction ID right now.", "INVALID_TRANSITION");
+    if ((await referenceTaken(body.transactionReference))!.n) throw conflict("This transaction ID was already used for another order.", "REFERENCE_USED");
+    const now = Date.now();
+    await db.batch([
+      db.stmt("UPDATE payments SET advance_status = 'awaiting_verification', advance_reference = ?, advance_sender_number = ?, updated_at = ? WHERE id = ? AND advance_minor > 0 AND advance_status IN ('pending', 'failed')", body.transactionReference, body.senderNumber, now, o.payment_id),
+      db.stmt("INSERT INTO payment_events (id, payment_id, actor_type, actor_id, from_status, to_status, note, created_at) VALUES (?,?,?,?,?,?,?,?)", newId("pev"), o.payment_id, "customer", c.var.user?.id ?? null, o.advance_status, "awaiting_verification", "Advance payment submitted by the customer", now),
+      notifyStmt(db, o.owner_id, "seller", { kind: "payment_submitted", title: `Check the advance for ${o.invoice_id}`, body: "The customer submitted a transaction ID for the advance payment.", link: `/seller/orders/${o.id}` }),
+    ]);
+    return c.json({ ok: true });
+  }
+  if (!["pending", "failed"].includes(o.payment_status) || o.status === "cancelled") throw conflict("This payment does not need a transaction ID right now.", "INVALID_TRANSITION");
+  if ((await referenceTaken(body.transactionReference))!.n) throw conflict("This transaction ID was already used for another order.", "REFERENCE_USED");
   const now = Date.now();
   await db.batch([
     db.stmt("UPDATE payments SET status = CASE WHEN status = ? THEN 'awaiting_verification' END, transaction_reference = ?, sender_number = ?, updated_at = ? WHERE id = ?", o.payment_status, body.transactionReference, body.senderNumber, now, o.payment_id),

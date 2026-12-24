@@ -55,7 +55,19 @@ export function OrderTotals({ o }: { o: OrderView }) {
   return <dl className="space-y-1.5"><div className={row}><dt>Subtotal</dt><dd>{money(o.subtotal)}</dd></div>{o.discount > 0 && <div className={row}><dt>Discount{o.couponCode && ` (${o.couponCode})`}</dt><dd>-{money(o.discount)}</dd></div>}<div className={row}><dt>Delivery, {o.shippingService}</dt><dd>{o.shippingFee ? money(o.shippingFee) : "Free"}</dd></div><div className={cx(row, "border-t pt-2 text-lg font-semibold")}><dt>Total</dt><dd>{money(o.total)}</dd></div>{o.payment.refunded > 0 && <div className={row}><dt>Refunded</dt><dd>{money(o.payment.refunded)}</dd></div>}</dl>;
 }
 export function AddressBlock({ o }: { o: OrderView }) { return <address className="not-italic"><p className="font-medium">{o.customer.name}</p><p><a href={`tel:${o.customer.phone}`} className="hover:underline">{o.customer.phone}</a></p><p>{o.address.line}</p><p>{o.address.area}, {o.address.district} {o.address.postalCode}</p>{o.address.instructions && <p className="mt-2 text-sm text-muted">Note: {o.address.instructions}</p>}</address>; }
-export function PaymentFacts({ o }: { o: OrderView }) { return <Facts items={[["Method", PAYMENT_METHOD_LABEL[o.payment.method]], ["Status", <Status key="s" kind="payment" value={o.payment.status} />], ["Transaction ID", o.payment.reference && <span className="font-mono">{o.payment.reference}</span>], ["Paid from", o.payment.senderNumber], ["Verified", o.payment.verifiedAt ? dateTime(o.payment.verifiedAt) : ""]]} />; }
+const ADVANCE_LABEL: Record<string, string> = { none: "", pending: "Waiting for your transaction ID", awaiting_verification: "Being checked by the seller", verified: "Confirmed", failed: "Needs a new transaction ID" };
+export function PaymentFacts({ o }: { o: OrderView }) {
+  const advance = o.payment.advance;
+  const due = (advance?.minor ?? 0) > 0;
+  return <Facts items={[
+    ["Method", PAYMENT_METHOD_LABEL[o.payment.method]],
+    ["Status", <Status key="s" kind="payment" value={o.payment.status} />],
+    ...(due ? [["Advance now", money(advance!.minor)], ["Advance status", ADVANCE_LABEL[advance!.status] ?? advance!.status], ["Remaining on delivery", money(advance!.status === "verified" ? o.total - advance!.minor : o.total)]] as [string, ReactNode][] : []),
+    ["Transaction ID", o.payment.reference && <span className="font-mono">{o.payment.reference}</span>],
+    ["Paid from", o.payment.senderNumber],
+    ["Verified", o.payment.verifiedAt ? dateTime(o.payment.verifiedAt) : ""],
+  ]} />;
+}
 export function ShipmentFacts({ o }: { o: OrderView }) {
   const s = o.shipment;
   if (!s.courierName && !s.trackingNumber && !s.dispatchNote && !s.dispatchedAt) return null;
