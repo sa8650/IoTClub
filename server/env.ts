@@ -10,6 +10,7 @@ export interface Bindings {
   /** Only while the first administrator is created. */
   ADMIN_SETUP_TOKEN?: string;
   APP_ENVIRONMENT?: string;
+  /** "standard" on a paid Workers plan. Without it, passwords use the settings for the free plan. */
   PASSWORD_HASH_PROFILE?: string;
   /** Not needed on new sites. Reads identity data that an earlier version encrypted with its own key. */
   NID_ENCRYPTION_KEY?: string;
@@ -71,12 +72,12 @@ export function inspectConfig(env: Bindings, hasAdmin: boolean): ConfigCheck[] {
     message: !present ? missing : valid ? ok : invalid,
   });
   return [
-    check("DB", "binding", true, Boolean(env.DB), true, "The D1 database is connected.", "The D1 database is not connected. Check database_id in wrangler.toml."),
-    check("STORAGE", "binding", true, Boolean(env.STORAGE), true, "The R2 bucket is connected.", "The R2 bucket is not connected. Check bucket_name in wrangler.toml."),
+    check("DB", "binding", true, Boolean(env.DB), true, "The D1 database is connected.", "The D1 database is not connected. In your Cloudflare Pages project, open Settings, Bindings, and add it with the name DB. Then deploy again."),
+    check("STORAGE", "binding", true, Boolean(env.STORAGE), true, "The R2 bucket is connected.", "The R2 bucket is not connected. In your Cloudflare Pages project, open Settings, Bindings, and add it with the name STORAGE. Then deploy again."),
     check("SESSION_SECRET", "secret", true, Boolean(secret), secret.length >= 32, "Protects sign-ins and identity documents. Keep a copy and do not change it.", "Add a random secret of at least 32 characters.", "SESSION_SECRET must be at least 32 characters."),
     check("BREVO_API_KEY", "secret", true, Boolean(text(env.BREVO_API_KEY)), true, "The Brevo key is set. The sender address is chosen in Admin, Settings.", "Add an API key from Brevo. Registration and password recovery need it."),
     ...(hasAdmin ? [] : [check("ADMIN_SETUP_TOKEN", "secret", true, Boolean(token), token.length >= 16, "The setup token is set. Remove it once the first administrator exists.", "Add a random secret of at least 16 characters. It is needed once, to create the first administrator.", "ADMIN_SETUP_TOKEN must be at least 16 characters.")]),
     check("APP_ENVIRONMENT", "variable", false, true, true, isProduction(env) ? "Running in production mode." : "Running in development mode.", ""),
-    check("PASSWORD_HASH_PROFILE", "variable", false, true, true, text(env.PASSWORD_HASH_PROFILE) === "free" ? "Argon2id with 4 MiB, sized for the Workers Free plan. On a paid plan, set \"standard\" in wrangler.toml." : "Argon2id with 19 MiB, as OWASP recommends.", ""),
+    check("PASSWORD_HASH_PROFILE", "variable", false, true, true, text(env.PASSWORD_HASH_PROFILE) === "standard" ? "Argon2id with 19 MiB, as OWASP recommends." : "Argon2id with 4 MiB, sized for the Workers Free plan. On a paid plan, add this variable in Cloudflare with the value standard.", ""),
   ];
 }

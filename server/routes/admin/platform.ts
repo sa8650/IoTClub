@@ -6,6 +6,7 @@ import { newId } from "../../lib/crypto";
 import { likeTerm, paged, readPage } from "../../lib/db";
 import { checkEmail, emailGap, sendEmail, templates } from "../../lib/email";
 import { badRequest, conflict, forbidden, isConstraintError, notFound } from "../../lib/errors";
+import { pendingMigrations } from "../../lib/migrations";
 import { auditStmt } from "../../lib/notify";
 import { limit } from "../../lib/ratelimit";
 import { requirePermission } from "../../lib/session";
@@ -41,14 +42,15 @@ platform.get("/setup", async (c) => {
   requirePermission(c, "overview.view");
   const storage = await c.env.STORAGE.head("setup-check").then(() => true, () => false);
   const [counts, job, emails] = await c.var.db.many<[Record<string, number>, { last_run_at: number; detail: string }, { status: string; n: number; last: number }]>(
-    c.var.db.stmt("SELECT (SELECT COUNT(*) FROM sqlite_master WHERE type = 'table') tables, (SELECT COUNT(*) FROM categories) categories, (SELECT COUNT(*) FROM admin_members WHERE role_id = 'role_super_admin') superAdmins, (SELECT COUNT(*) FROM homepage_banners WHERE is_active = 1) banners"),
+    c.var.db.stmt("SELECT (SELECT COUNT(*) FROM admin_members WHERE role_id = 'role_super_admin') superAdmins, (SELECT COUNT(*) FROM homepage_banners WHERE is_active = 1) banners"),
     c.var.db.stmt("SELECT last_run_at, detail FROM job_runs WHERE job = 'maintenance'"), c.var.db.stmt("SELECT status, COUNT(*) n, MAX(created_at) last FROM email_log WHERE created_at > ? GROUP BY status", Date.now() - 7 * 86_400_000),
   );
   const { site, email: sender } = await getSettings(c.var.db, true);
+  const pending = await pendingMigrations(c.var.db);
   return c.json({
     config: inspectConfig(c.env, (counts[0]?.superAdmins ?? 0) > 0),
     services: [
-      { name: "D1 database", ok: (counts[0]?.categories ?? 0) > 0, detail: counts[0]?.categories ? "Migrations and reference data are applied." : "Reference data is missing. Apply the migrations." },
+      { name: "D1 database", ok: !pending.length, detail: pending.length ? `These files from the migrations folder still have to run in the D1 Console, in this order: ${pending.join(", ")}` : "All migrations are applied." },
       { name: "R2 storage", ok: storage, detail: storage ? "Reachable." : "Could not be reached." },
     ],
     checklist: [

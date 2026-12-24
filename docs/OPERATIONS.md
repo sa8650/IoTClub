@@ -42,7 +42,7 @@ The key comes from `SESSION_SECRET`. Never change that secret: identity data wou
 
 ## Email
 
-Admin, Settings, Email configuration holds the sender address and name. It shows whether Brevo accepts the key and the address, and sends a test email with the saved settings. A change works within seconds, without a new deployment. The Brevo API key is a Cloudflare secret. To replace it, change `BREVO_API_KEY` in the Pages project and run the Deploy workflow on GitHub.
+Admin, Settings, Email configuration holds the sender address and name. It shows whether Brevo accepts the key and the address, and sends a test email with the saved settings. A change works within seconds, without a new deployment. The Brevo API key is a Cloudflare secret. To replace it, change `BREVO_API_KEY` in the Pages project under Settings, Variables and Secrets, and deploy again.
 
 ## Clean-up
 

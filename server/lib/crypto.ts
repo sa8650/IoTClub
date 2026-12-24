@@ -55,7 +55,7 @@ const PROFILES = {
   standard: { memorySize: 19456, passes: 2 },
   free: { memorySize: 4096, passes: 3 },
 } as const;
-const profileOf = (env: Bindings) => (env.PASSWORD_HASH_PROFILE?.trim() === "free" ? PROFILES.free : PROFILES.standard);
+const profileOf = (env: Bindings) => (env.PASSWORD_HASH_PROFILE?.trim() === "standard" ? PROFILES.standard : PROFILES.free);
 
 let hasherPromise: Promise<Hasher> | null = null;
 let queue: Promise<unknown> = Promise.resolve();

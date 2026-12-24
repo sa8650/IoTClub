@@ -4,6 +4,7 @@ import { keyedHash } from "./lib/crypto";
 import { Db } from "./lib/db";
 import { AppError } from "./lib/errors";
 import { servePublicMedia } from "./lib/media";
+import { pendingMigrations } from "./lib/migrations";
 import { csrfGuard, loadUser, requireUser } from "./lib/session";
 import { hasPermission } from "../shared/domain";
 import { account } from "./routes/account";
@@ -58,12 +59,10 @@ api.use("*", csrfGuard);
 
 /** Readable by anyone until the first administrator exists. It reports presence, never values. */
 api.get("/setup-status", async (c) => {
-  let admins: number | null = null;
-  try {
-    admins = (await new Db(c.env.DB).one<{ n: number }>("SELECT COUNT(*) n FROM admin_members WHERE role_id = 'role_super_admin'"))?.n ?? 0;
-  } catch { /* not bound or not migrated */ }
-  if (admins) return c.json({ complete: true, migrated: true, config: [] });
-  return c.json({ complete: false, migrated: admins !== null, config: inspectConfig(c.env, false) });
+  const db = c.env.DB && new Db(c.env.DB);
+  const admin = await db?.one("SELECT 1 FROM admin_members WHERE role_id = 'role_super_admin' LIMIT 1").catch(() => null);
+  if (admin) return c.json({ complete: true, pendingMigrations: [], config: [] });
+  return c.json({ complete: false, pendingMigrations: db ? await pendingMigrations(db) : [], config: inspectConfig(c.env, false) });
 });
 
 api.route("/auth", auth);
