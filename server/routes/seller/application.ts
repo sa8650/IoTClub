@@ -4,7 +4,7 @@ import { isArea } from "../../../shared/locations";
 import type { AppEnv, Ctx } from "../../env";
 import { encryptBytes, encryptText, decryptText, keyedHash, newId, randomCode } from "../../lib/crypto";
 import { AppError, badRequest, conflict, forbidden, isConstraintError, notFound } from "../../lib/errors";
-import { assertOwnAssets, mediaUrl, readUpload } from "../../lib/media";
+import { assertOwnAssets, deleteUnusedAssets, mediaUrl, readUpload } from "../../lib/media";
 import { notifyAdminsStmt } from "../../lib/notify";
 import { limit } from "../../lib/ratelimit";
 import { requireStore, requireUser } from "../../lib/session";
@@ -97,9 +97,11 @@ application.put("/application/store", async (c) => {
   await assertOwnAssets(c, [body.logoAssetId], ["store"]);
   const base = slugify(body.name) || `store-${randomCode(6).toLowerCase()}`;
   const taken = await db.one("SELECT 1 FROM seller_stores WHERE slug = ? AND id <> ?", base, user.storeId);
+  const replacedLogo = body.logoAssetId ? (await db.one<{ logo_asset_id: string | null }>("SELECT logo_asset_id FROM seller_stores WHERE id = ?", user.storeId))?.logo_asset_id ?? null : null;
   await db.run(
     "UPDATE seller_stores SET name = ?, slug = ?, description = ?, business_type = ?, primary_category_id = ?, business_address = ?, district = ?, area = ?, business_phone = ?, business_email = ?, logo_asset_id = COALESCE(?, logo_asset_id), updated_at = ? WHERE id = ?",
     body.name, taken ? `${base}-${randomCode(4).toLowerCase()}` : base, body.description, body.businessType, body.primaryCategoryId, body.businessAddress, body.district, body.area, body.businessPhone, body.businessEmail, body.logoAssetId ?? null, Date.now(), user.storeId);
+  await deleteUnusedAssets(c, [replacedLogo]);
   return c.json({ ok: true });
 });
 
@@ -134,15 +136,19 @@ application.post("/application/documents", async (c) => {
     c.var.db.stmt("INSERT INTO verification_documents (id, store_id, kind, object_key, file_name, mime, byte_size, created_at) VALUES (?,?,?,?,?,?,?,?)", docId, user.storeId, kind.data, key, `${kind.data}.${file.mime.split("/")[1]}`, file.mime, file.bytes.length, Date.now()),
     c.var.db.stmt("UPDATE seller_verifications SET purged_at = NULL, purge_after = NULL, updated_at = ? WHERE store_id = ?", Date.now(), user.storeId),
   ]);
-  if (old.length) await c.env.STORAGE.delete(old.map((o) => o.object_key));
+  if (old.length) {
+    try { await c.env.STORAGE.delete(old.map((o) => o.object_key)); }
+    catch (err) { console.error("Could not delete replaced identity documents", old.map((o) => o.object_key), err); }
+  }
   return c.json({ id: docId, kind: kind.data }, 201);
 });
 application.delete("/application/documents/:id", async (c) => {
   const user = await editableStore(c);
   const doc = await c.var.db.one<{ object_key: string }>("SELECT object_key FROM verification_documents WHERE id = ? AND store_id = ?", c.req.param("id"), user.storeId);
   if (!doc) throw notFound("Document");
-  await c.env.STORAGE.delete(doc.object_key);
   await c.var.db.run("DELETE FROM verification_documents WHERE id = ?", c.req.param("id"));
+  try { await c.env.STORAGE.delete(doc.object_key); }
+  catch (err) { console.error("Could not delete identity document", doc.object_key, err); }
   return c.json({ ok: true });
 });
 

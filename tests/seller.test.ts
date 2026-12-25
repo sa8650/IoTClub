@@ -229,3 +229,107 @@ describe("identity checks the admin can switch off", () => {
     expect((await strict.ok("GET", "/seller/application")).requirements.requireIdentity).toBe(true);
   });
 });
+
+describe("unused image cleanup", () => {
+  it("removes replaced product and store images from storage, but never one still in use", async () => {
+    const clean = await openShop(w, admin, "Cleanup Parts");
+    const first = await clean.client.upload("product");
+    const second = await clean.client.upload("product");
+    const listed = await listProduct(w, clean, {
+      images: [{ id: first.id, alt: "Front" }],
+      variants: [{ sku: "CLEAN-1", price: 65_000, stock: 10, imageId: first.id }],
+    });
+    const keyOf = async (id: string) => (await w.one("SELECT object_key FROM media_assets WHERE id = ?", id))?.object_key as string;
+    const firstKey = await keyOf(first.id);
+    const secondKey = await keyOf(second.id);
+    const editBody = (d: any, images: unknown[], imageId: string | null) => ({
+      name: d.name, categoryId: d.categoryId, brand: d.brand ?? "", modelNumber: d.modelNumber ?? "",
+      summary: d.summary ?? "", description: d.description ?? "", condition: d.condition, conditionNote: d.conditionNote ?? "",
+      warranty: d.warranty ?? "", shippingNote: d.shippingNote ?? "", datasheetUrl: d.datasheetUrl ?? "", documentationUrl: d.documentationUrl ?? "",
+      isReturnable: Boolean(d.isReturnable), isFeatured: Boolean(d.isFeatured), shippingMode: d.shippingMode, shippingDistricts: d.shippingDistricts ?? [],
+      specs: d.specs ?? {}, publish: true, images,
+      variants: [{ id: listed.variantId, name: "", sku: "CLEAN-1", price: 65_000, stock: 10, imageId }],
+    });
+    // Replace the gallery photo while the variant still uses the first image: it must survive.
+    let detail = await clean.client.ok("GET", `/seller/products/${listed.id}`);
+    await clean.client.ok("PUT", `/seller/products/${listed.id}`, editBody(detail, [{ id: second.id, alt: "Front" }], first.id));
+    expect(await w.env.STORAGE.get(firstKey)).not.toBeNull();
+    // Replace the variant photo too: now nothing references the first image.
+    detail = await clean.client.ok("GET", `/seller/products/${listed.id}`);
+    await clean.client.ok("PUT", `/seller/products/${listed.id}`, editBody(detail, [{ id: second.id, alt: "Front" }], second.id));
+    expect(await w.env.STORAGE.get(firstKey)).toBeNull();
+    expect(await w.one("SELECT 1 FROM media_assets WHERE id = ?", first.id)).toBeFalsy();
+    expect(await w.env.STORAGE.get(secondKey)).not.toBeNull();
+    // Deleting the product removes its remaining images.
+    await clean.client.ok("DELETE", `/seller/products/${listed.id}`);
+    expect(await w.env.STORAGE.get(secondKey)).toBeNull();
+
+    // Store logos follow the same rule.
+    const logo1 = await clean.client.upload("store");
+    const logo2 = await clean.client.upload("store");
+    const storeBody = async (logoAssetId: string) => {
+      const s = await clean.client.ok("GET", "/seller/store");
+      return {
+        description: s.description, announcement: s.announcement, isOpen: true, closedMessage: s.closedMessage,
+        returnPolicy: s.returnPolicy, shippingPolicy: s.shippingPolicy, returnWindowDays: s.returnWindowDays, handlingDays: s.handlingDays,
+        supportPhone: s.supportPhone, supportEmail: s.supportEmail, showSupportContact: Boolean(s.showSupportContact),
+        logoAssetId, bannerAssetId: s.bannerAssetId ?? null,
+      };
+    };
+    const logo1Key = await keyOf(logo1.id);
+    await clean.client.ok("PATCH", "/seller/store", await storeBody(logo1.id));
+    expect(await w.env.STORAGE.get(logo1Key)).not.toBeNull();
+    await clean.client.ok("PATCH", "/seller/store", await storeBody(logo2.id));
+    expect(await w.env.STORAGE.get(logo1Key)).toBeNull();
+    expect((await clean.client.ok("GET", "/seller/store")).logoAssetId).toBe(logo2.id);
+  });
+});
+
+describe("admin editing a store profile", () => {
+  it("saves for the seller, records the changed fields and refuses everyone else", async () => {
+    const target = await openShop(w, admin, "Profile Parts");
+    const before = await admin.ok("GET", `/admin/stores/${target.storeId}`);
+    const body = {
+      name: "Profile Parts and Sensors", district: "Chattogram", area: "", businessAddress: "12 Station Road",
+      businessPhone: "01987654321", businessEmail: "hello@profile.test", supportPhone: "", supportEmail: "",
+      showSupportContact: false, description: "A radio parts shop with tested modules and honest delivery times.",
+      announcement: "", isOpen: true, closedMessage: "", returnPolicy: "", shippingPolicy: "", returnWindowDays: 7, handlingDays: 2,
+    };
+    const saved = await admin.ok("PUT", `/admin/stores/${target.storeId}/profile`, body);
+    expect(saved.changed).toEqual(expect.arrayContaining(["name", "district", "business_address", "business_phone"]));
+    const after = await admin.ok("GET", `/admin/stores/${target.storeId}`);
+    expect(after.name).toBe("Profile Parts and Sensors");
+    expect(after.district).toBe("Chattogram");
+    expect(after.businessPhone).toBe("01987654321");
+    expect(after.ownerId).toBe(before.ownerId);
+    expect(after.slug).toBe(before.slug);
+    const audit = await w.one("SELECT actor_id, summary, metadata FROM admin_audit_logs WHERE action = 'store.profile_updated' AND target_id = ?", target.storeId);
+    expect(audit.actor_id).toBe((await admin.refresh()).user.id);
+    expect(JSON.parse(audit.metadata).fields).toEqual(expect.arrayContaining(["name", "business_phone"]));
+    expectCode(await target.client.put(`/admin/stores/${target.storeId}/profile`, body), 403, "ADMIN_FORBIDDEN");
+    const buyer = await signUp(w, "profile-buyer@shop.test");
+    expectCode(await buyer.put(`/admin/stores/${target.storeId}/profile`, body), 403, "ADMIN_FORBIDDEN");
+    expectCode(await admin.put(`/admin/stores/${target.storeId}/profile`, { ...body, district: "Atlantis" }), 422, "VALIDATION");
+    expectCode(await admin.put(`/admin/stores/${target.storeId}/profile`, { ...body, district: "Dhaka", area: "Nowhere" }), 400, "BAD_REQUEST");
+  });
+});
+
+describe("sensor subcategories", () => {
+  it("lists the expanded sensor types under Sensors and files products there", async () => {
+    const sensorShop = await openShop(w, admin, "Sensor Parts");
+    const cats = await sensorShop.client.ok("GET", "/categories");
+    const sensors = cats.find((c: any) => c.slug === "sensors");
+    expect(sensors.children.map((c: any) => c.slug)).toEqual(expect.arrayContaining([
+      "temperature-sensors", "humidity-sensors", "motion-sensors", "distance-sensors", "pressure-sensors",
+      "environmental-sensors", "current-and-voltage-sensors", "ir-and-proximity-sensors", "light-and-uv-sensors",
+      "gas-smoke-and-air-quality-sensors", "soil-moisture-sensors", "water-level-and-rain-sensors",
+      "sound-and-microphone-sensors", "flame-and-fire-sensors", "vibration-and-tilt-sensors",
+      "magnetic-hall-effect-and-reed-sensors", "load-cell-and-weight-sensors", "gps-and-position-sensors",
+      "ph-tds-and-water-quality-sensors", "flow-and-level-sensors",
+    ]));
+    const listed = await listProduct(w, sensorShop, { categoryId: "cat_gps_and_position_sensors", name: "GPS NEO-M8N module with antenna" });
+    const visitor = w.visitor();
+    expect((await visitor.ok("GET", "/products?category=sensors")).items.some((p: any) => p.id === listed.id)).toBe(true);
+    expect((await visitor.ok("GET", "/products?category=gps-and-position-sensors")).items.some((p: any) => p.id === listed.id)).toBe(true);
+  });
+});

@@ -155,8 +155,8 @@ describe("categories", () => {
   it("adds the missing requested groups under the existing tree without duplicates", async () => {
     const roots = await visitor.ok("GET", "/categories");
     const flat: any[] = roots.flatMap((c: any) => [c, ...(c.children ?? [])]);
-    expect(flat.length).toBe(93);
-    expect(new Set(flat.map((c) => c.id)).size).toBe(93);
+    expect(flat.length).toBe(106);
+    expect(new Set(flat.map((c) => c.id)).size).toBe(106);
     const byName = new Map<string, any>(flat.map((c) => [c.name, c]));
     for (const name of ["3D Printing", "Industrial Automation", "Artificial Intelligence (AI)", "CNC and Laser", "Arduino Shield", "Learning Kit", "Home Automation", "Robotics Parts", "Quadcopter", "Robots", "Solenoid / Lock / Actuator", "PLC", "HMI", "PLC Cable", "Electronics Module", "Audio / Voice / Speech Module", "Keypad / Touch / Human Interface", "Thermal Printer", "3D Printer", "3D Printed", "CNC Router Machine", "Industrial Component"]) {
       expect(byName.has(name), name).toBe(true);
@@ -181,7 +181,7 @@ describe("seller promotions", () => {
       destinationType: "product", destinationId: made.s3!.id, imageAssetId: image.id, isActive: true, startsAt: null, endsAt: null,
     });
     const home = await visitor.ok("GET", "/home");
-    expect(home.banners.find((b: any) => b.id === created.id)).toMatchObject({ link: `/products/${made.s3!.slug}` });
+    expect(home.banners.find((b: any) => b.id === created.id)).toMatchObject({ link: `/product/${made.s3!.slug}` });
     expect(home.sections.some((s: any) => s.key === "categories")).toBe(false);
     const mine = await volt.client.ok("GET", "/seller/promotions");
     expect(mine).toHaveLength(1);
@@ -200,13 +200,31 @@ describe("seller promotions", () => {
     const home2 = await visitor.ok("GET", "/home");
     expect(home2.banners.find((b: any) => b.id === storeBanner.id)).toMatchObject({ link: `/store/${volt.slug}` });
 
+    // A photo-only banner needs no title, text or button, and switched-off elements stay off.
+    const photoOnly = await volt.client.ok("POST", "/seller/promotions", {
+      title: "", subtitle: "", ctaLabel: "", showTitle: false, showSubtitle: false, showCta: false,
+      destinationType: "store", isActive: true, startsAt: null, endsAt: null,
+    });
+    expect((await visitor.ok("GET", "/home")).banners.find((b: any) => b.id === photoOnly.id)).toMatchObject({ title: "", subtitle: "", ctaLabel: "", link: `/store/${volt.slug}` });
+    const hiddenTitle = await volt.client.ok("POST", "/seller/promotions", {
+      title: "Quiet title", subtitle: "Shown text", showTitle: false, showSubtitle: true, showCta: false,
+      destinationType: "store", isActive: true, startsAt: null, endsAt: null,
+    });
+    expect((await visitor.ok("GET", "/home")).banners.find((b: any) => b.id === hiddenTitle.id)).toMatchObject({ title: "", subtitle: "Shown text", ctaLabel: "" });
+    expectCode(await volt.client.post("/seller/promotions", { title: "", showTitle: true, destinationType: "store" }), 422, "VALIDATION");
+    expectCode(await volt.client.post("/seller/promotions", { title: "Fine title", showSubtitle: true, subtitle: "", destinationType: "store" }), 422, "VALIDATION");
+
     // Inactive promotions leave the homepage but stay visible in the console.
     await volt.client.ok("PUT", `/seller/promotions/${created.id}`, { title: "DevKit week", subtitle: "Boards at half price", ctaLabel: "Shop now", destinationType: "product", destinationId: made.s3!.id, imageAssetId: image.id, isActive: false, startsAt: null, endsAt: null });
     const home3 = await visitor.ok("GET", "/home");
     expect(home3.banners.some((b: any) => b.id === created.id)).toBe(false);
     expect((await volt.client.ok("GET", "/seller/promotions")).find((b: any) => b.id === created.id)).toMatchObject({ live: false });
 
+    const bannerKey = (await w.one("SELECT object_key FROM media_assets WHERE id = ?", image.id)).object_key as string;
     await volt.client.ok("DELETE", `/seller/promotions/${created.id}`);
-    expect(await volt.client.ok("GET", "/seller/promotions")).toHaveLength(1);
+    expect(await volt.client.ok("GET", "/seller/promotions")).toHaveLength(3);
+    // Deleting the banner removes its photo from the bucket too.
+    expect(await w.env.STORAGE.get(bannerKey)).toBeNull();
+    expect(await w.one("SELECT 1 FROM media_assets WHERE id = ?", image.id)).toBeFalsy();
   });
 });

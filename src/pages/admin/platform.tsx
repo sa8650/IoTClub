@@ -15,14 +15,15 @@ type Done = () => Promise<void>;
 
 // ---------------------------------------------------------------- homepage
 
-interface Banner { id: string; title: string; subtitle: string; ctaLabel: string; link: string; imageAssetId: string | null; image: string | null; position: number; isActive: number; startsAt: number | null; endsAt: number | null }
+interface Banner { id: string; title: string; subtitle: string; ctaLabel: string; showTitle: number; showSubtitle: number; showCta: number; link: string; imageAssetId: string | null; image: string | null; position: number; isActive: number; startsAt: number | null; endsAt: number | null }
 interface Section { key: string; title: string; subtitle: string; position: number; isEnabled: number; itemLimit: number; items: { type: string; id: string; name: string | null; status: string | null }[] }
 type EditSection = Omit<Section, "isEnabled" | "itemLimit"> & { isEnabled: boolean; itemLimit: string };
 const PICKED = ["featured", "featured_stores"];
 
 function BannerDialog({ b, onClose, done }: { b: Banner | null; onClose: () => void; done: Done }) {
   const [image, setImage] = useState(b?.imageAssetId && b.image ? { id: b.imageAssetId, url: b.image } : null);
-  const form = useForm({ title: b?.title ?? "", subtitle: b?.subtitle ?? "", ctaLabel: b?.ctaLabel ?? "Browse", link: b?.link ?? "/products", position: String(b?.position ?? 0), isActive: b ? Boolean(b.isActive) : true, startsAt: msToDay(b?.startsAt), endsAt: msToDay(b?.endsAt) });
+  const form = useForm({ title: b?.title ?? "", subtitle: b?.subtitle ?? "", ctaLabel: b?.ctaLabel ?? "Browse", showTitle: b ? Boolean(b.showTitle) : true, showSubtitle: b ? Boolean(b.showSubtitle) : false, showCta: b ? Boolean(b.showCta) : false, link: b?.link ?? "/products", position: String(b?.position ?? 0), isActive: b ? Boolean(b.isActive) : true, startsAt: msToDay(b?.startsAt), endsAt: msToDay(b?.endsAt) });
+  const v = form.values;
   return (
     <Dialog open onClose={onClose} title={b ? "Edit banner" : "New banner"} wide>
       <form className="space-y-4" onSubmit={form.submit(async (v) => {
@@ -32,7 +33,13 @@ function BannerDialog({ b, onClose, done }: { b: Banner | null; onClose: () => v
         onClose();
       })}>
         <FormError message={form.message} />
-        <Input label="Title" {...form.text("title")} />
+        <p className="text-sm text-muted">Each element appears on the homepage only while its switch is on. Turn all three off for an image-only banner with nothing over the photo.</p>
+        <div className="grid gap-x-6 gap-y-2 sm:grid-cols-3">
+          <Switch label="Show title" checked={v.showTitle} onChange={(x) => form.set("showTitle", x)} />
+          <Switch label="Show text" checked={v.showSubtitle} onChange={(x) => form.set("showSubtitle", x)} />
+          <Switch label="Show button" checked={v.showCta} onChange={(x) => form.set("showCta", x)} />
+        </div>
+        <Input label="Title" optional={!v.showTitle} {...form.text("title")} />
         <Textarea label="Text" optional rows={2} {...form.text("subtitle")} />
         <div className="grid gap-4 sm:grid-cols-2">
           <Input label="Button" optional {...form.text("ctaLabel")} />
@@ -125,7 +132,7 @@ export function Homepage() {
         <Load of={banners}>{(rows) => rows.length ? <ul className="box divide-y">{rows.map((b) => (
           <li key={b.id} className="flex flex-wrap items-center gap-4 p-4">
             {b.image && <Photo src={b.image} alt="" className="h-14 w-28 rounded-ctl border" />}
-            <div className="min-w-0 flex-1 basis-48"><p className="font-medium">{b.title}</p><p className="text-sm text-muted">{b.link}</p></div>
+            <div className="min-w-0 flex-1 basis-48"><p className="font-medium">{b.title || b.subtitle || "Image-only banner"}</p><p className="text-sm text-muted">{b.link}</p></div>
             <Badge tone={state(b) === "Active" ? "good" : "neutral"}>{state(b)}</Badge>
             <div className="flex gap-1"><Button size="sm" onClick={() => setEdit(b)}>Edit</Button><Button size="sm" tone="quiet" disabled={busy} onClick={() => void remove(b)}>Delete</Button></div>
           </li>

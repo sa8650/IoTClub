@@ -122,4 +122,56 @@ export async function servePublicMedia(env: Bindings, request: Request, key: str
   return "body" in object && object.body ? new Response(object.body, { headers }) : new Response(null, { status: 304, headers });
 }
 
+/**
+ * Every table that can point at a media asset. An uploaded file is removed from the bucket only
+ * when none of these point at it any more, so an image shared by two records (or kept on an old
+ * order) is never deleted under a live reference. Keys always come from media_assets rows, never
+ * from request bodies, so external URLs are never treated as bucket objects.
+ */
+const ASSET_REFERENCES: [string, string][] = [
+  ["seller_stores", "logo_asset_id"], ["seller_stores", "banner_asset_id"],
+  ["brands", "logo_asset_id"],
+  ["products", "primary_image_id"],
+  ["product_images", "asset_id"],
+  ["product_variants", "image_asset_id"],
+  ["homepage_banners", "image_asset_id"],
+  ["order_items", "image_asset_id"],
+  ["delivery_proofs", "asset_id"],
+  ["return_requests", "evidence_asset_id"],
+  ["review_images", "asset_id"],
+  ["support_messages", "evidence_asset_id"],
+];
+const referencedClause = ASSET_REFERENCES.map(([table, column]) => `EXISTS (SELECT 1 FROM ${table} WHERE ${table}.${column} = media_assets.id)`).join(" OR ");
+
+/**
+ * Deletes the given assets (database row first, then the stored objects) once their owning record
+ * has been saved or deleted and nothing references them. Callers must run this only after their
+ * own database change succeeded. Missing objects are fine; failures are logged, never thrown.
+ */
+export async function deleteUnusedAssets(c: Ctx, assetIds: Iterable<string | null | undefined>): Promise<number> {
+  const { db } = c.var;
+  const ids = [...new Set([...assetIds].filter((v): v is string => Boolean(v)))];
+  let removed = 0;
+  for (const id of ids) {
+    const asset = await db.one<{ object_key: string; thumb_key: string | null }>("SELECT object_key, thumb_key FROM media_assets WHERE id = ?", id);
+    if (!asset) continue;
+    // One statement, so the row goes only while nothing references it: a save racing this
+    // cleanup cannot lose the image it has just attached.
+    await db.run(`DELETE FROM media_assets WHERE id = ? AND NOT (${referencedClause})`, id);
+    if (await db.one("SELECT 1 FROM media_assets WHERE id = ?", id)) continue;
+    removed += 1;
+    const keys = [asset.object_key, asset.thumb_key].filter((v): v is string => Boolean(v));
+    try { await c.env.STORAGE.delete(keys); }
+    catch (err) { console.error("Could not delete unused image objects", keys, err); }
+  }
+  return removed;
+}
+
+/** Removes uploads that were never attached to anything (abandoned forms) once they are old enough that no open form can still need them. */
+export async function sweepUnusedAssets(c: Ctx, olderThan: number, limit = 200): Promise<number> {
+  const candidates = await c.var.db.all<{ id: string }>(
+    `SELECT id FROM media_assets WHERE created_at < ? AND NOT (${referencedClause}) ORDER BY created_at LIMIT ?`, olderThan, limit);
+  return deleteUnusedAssets(c, candidates.map((x) => x.id));
+}
+
 export const mediaUrl = (key: string | null | undefined): string | null => (key ? `/media/${key}` : null);
