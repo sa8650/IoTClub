@@ -398,3 +398,37 @@ export function Bars({ data, label, format }: { data: { label: string; value: nu
 }
 /** Keeps long seller text readable without rendering any markup from it. */
 export const Prose = ({ text, className }: { text: string; className?: string }) => <div className={cx("max-w-[70ch] space-y-3 [overflow-wrap:anywhere] whitespace-pre-line", className)}>{text}</div>;
+
+/** Inline **bold**, *italic* and [links](/path) inside admin-edited page copy. */
+function inlineText(text: string): ReactNode[] {
+  const out: ReactNode[] = [];
+  const pattern = /(\*\*([^*]+)\*\*)|(\*([^*\n]+)\*)|(\[([^\]]+)\]\((\/[^)\s]*|#[^)\s]*|https?:\/\/[^)\s]+)\))/g;
+  let last = 0;
+  let key = 0;
+  let m: RegExpExecArray | null;
+  while ((m = pattern.exec(text))) {
+    if (m.index > last) out.push(text.slice(last, m.index));
+    if (m[2] !== undefined) out.push(<strong key={key++}>{m[2]}</strong>);
+    else if (m[4] !== undefined) out.push(<em key={key++}>{m[4]}</em>);
+    else out.push(<a key={key++} href={m[7]} className="text-brand underline underline-offset-4" {...(m[7]!.startsWith("http") ? { target: "_blank", rel: "noopener noreferrer" } : {})}>{m[6]}</a>);
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+
+/** Rich text for editable public pages: paragraphs, ## headings, **bold**, *italic*, lists and links. */
+export function RichText({ text, className }: { text: string; className?: string }) {
+  const blocks = text.replace(/\r\n?/g, "\n").split(/\n{2,}/);
+  return (
+    <div className={cx("max-w-[70ch] space-y-3 [overflow-wrap:anywhere]", className)}>
+      {blocks.map((block, i) => {
+        const lines = block.split("\n");
+        if (lines.every((l) => /^- /.test(l))) return <ul key={i} className="list-disc space-y-1 pl-5">{lines.map((l, j) => <li key={j}>{inlineText(l.slice(2))}</li>)}</ul>;
+        if (lines.every((l) => /^\d+\. /.test(l))) return <ol key={i} className="list-decimal space-y-1 pl-5">{lines.map((l, j) => <li key={j}>{inlineText(l.replace(/^\d+\. /, ""))}</li>)}</ol>;
+        if (lines.every((l) => /^#{1,3} /.test(l))) return <div key={i} className="pt-2">{lines.map((l, j) => <h2 key={j} className="pt-2 text-xl font-semibold first:pt-0">{inlineText(l.replace(/^#{1,3} /, ""))}</h2>)}</div>;
+        return <p key={i} className="whitespace-pre-line">{inlineText(block)}</p>;
+      })}
+    </div>
+  );
+}

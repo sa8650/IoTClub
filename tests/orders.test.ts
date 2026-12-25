@@ -227,3 +227,54 @@ describe("email identities", () => {
     expect(reset!.from.email).toBe("shop@shop.test");
   });
 });
+
+describe("cash on delivery advance", () => {
+  const configure = (mode: "none" | "delivery" | "custom", minor = 0) => shop.client.ok("PUT", "/seller/payment-methods/cod", { instructions: "Keep the exact amount ready.", isEnabled: true, advanceMode: mode, advanceMinor: minor });
+  afterAll(async () => { await configure("none"); });
+
+  it("rejects a custom advance below one taka", async () => {
+    expectCode(await shop.client.put("/seller/payment-methods/cod", { instructions: "", isEnabled: true, advanceMode: "custom", advanceMinor: 50 }), 400, "ADVANCE_TOO_SMALL");
+  });
+
+  it("charges the configured advance, never more than half the order, and blocks confirmation until it is verified", async () => {
+    await configure("custom", 99_999_99);
+    const missing = await buy(buyer, { variantId: board.variantId });
+    expectCode(missing, 422, "VALIDATION");
+    const o = await place(buyer, { extra: { advanceMethod: "bkash", advanceReference: "ADV1000001" } });
+    const view = await buyer.ok("GET", `/orders/${o.invoiceId}`);
+    expect(view.payment.advance).toMatchObject({ minor: Math.floor(view.total / 2), status: "awaiting_verification", method: "bkash" });
+    expectCode(await shop.client.post(`/seller/orders/${o.id}/status`, { status: "confirmed" }), 409, "ADVANCE_NOT_VERIFIED");
+
+    await shop.client.ok("POST", `/seller/orders/${o.id}/advance`, { decision: "failed", note: "No such transaction" });
+    expect((await buyer.ok("GET", `/orders/${o.invoiceId}`)).payment.advance.status).toBe("failed");
+    await buyer.ok("POST", `/orders/${o.invoiceId}/payment-reference`, { transactionReference: "ADV1000001B" });
+    expect((await buyer.ok("GET", `/orders/${o.invoiceId}`)).payment.advance).toMatchObject({ status: "awaiting_verification", reference: "ADV1000001B" });
+    expectCode(await shop.client.post(`/seller/orders/${o.id}/status`, { status: "confirmed" }), 409, "ADVANCE_NOT_VERIFIED");
+
+    await shop.client.ok("POST", `/seller/orders/${o.id}/advance`, { decision: "verified", note: "Seen in bKash" });
+    expect((await buyer.ok("GET", `/orders/${o.invoiceId}`)).payment.advance).toMatchObject({ status: "verified", verifiedAt: expect.any(Number) });
+    await ship(shop, o.id, "shipped");
+    const events = await w.all("SELECT from_status, to_status, actor_type FROM payment_events e JOIN payments p ON p.id = e.payment_id WHERE p.order_id = ? ORDER BY e.rowid", o.id);
+    expect(events).toEqual([
+      { from_status: null, to_status: "cod_pending", actor_type: "customer" },
+      { from_status: "awaiting_verification", to_status: "failed", actor_type: "seller" },
+      { from_status: "failed", to_status: "awaiting_verification", actor_type: "customer" },
+      { from_status: "awaiting_verification", to_status: "verified", actor_type: "seller" },
+    ]);
+    expectCode(await shop.client.post(`/seller/orders/${o.id}/advance`, { decision: "verified" }), 409, "INVALID_TRANSITION");
+  });
+
+  it("takes the delivery charge as the advance when the seller chooses that option", async () => {
+    await configure("delivery");
+    const o = await place(buyer, { extra: { advanceMethod: "bkash", advanceReference: "ADV1000002" } });
+    const view = await buyer.ok("GET", `/orders/${o.invoiceId}`);
+    expect(view.payment.advance.minor).toBe(view.shippingFee);
+    expect(view.payment.advance.minor).toBeGreaterThan(0);
+    // No advance: a plain cash-on-delivery order behaves exactly as before.
+    await configure("none");
+    const plain = await place(buyer);
+    const plainView = await buyer.ok("GET", `/orders/${plain.invoiceId}`);
+    expect(plainView.payment.advance).toMatchObject({ minor: 0, status: "none" });
+    await ship(shop, plain.id, "shipped");
+  });
+});

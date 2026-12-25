@@ -12,6 +12,10 @@ export interface Session {
   user: SessionUser | null; csrfToken: string | null; site: Site;
   counts: { cart: number; notifications: number; messages: number; storeMessages: number; wishlist: number };
   policy: { defaultReturnDays: number; kycRetentionDaysAfterRejection: number; kycRetentionDaysAfterClosure: number };
+  announcements: {
+    bar: { text: string; link: string } | null;
+    modal: { type: "promotion" | "warning"; title: string; message: string; image: string; link: string; frequency: "session" | "period"; periodHours: number } | null;
+  } | null;
 }
 
 export interface ProductCard {
@@ -56,7 +60,7 @@ export interface OrderView {
   store: { id: string; name: string; slug: string; district: string; address: string; returnWindowDays: number; supportPhone: string; supportEmail: string };
   items: OrderItem[]; couponCode: string; subtotal: number; discount: number; shippingFee: number; total: number; itemCount: number; shippingService: string; minDays: number; maxDays: number;
   cancelRequestedAt: number | null; cancelRequestReason: string; cancelledBy: string | null; cancelNote: string; deliveredAt: number | null; shippedAt: number | null;
-  payment: { id: string; method: PaymentMethod; status: PaymentStatus; amount: number; refunded: number; reference: string; senderNumber: string; verifiedAt: number | null; account: Record<string, string>; events: { actorType: string; fromStatus: string | null; toStatus: PaymentStatus; note: string; createdAt: number }[] };
+  payment: { id: string; method: PaymentMethod; status: PaymentStatus; amount: number; refunded: number; reference: string; senderNumber: string; verifiedAt: number | null; account: Record<string, string>; events: { actorType: string; fromStatus: string | null; toStatus: PaymentStatus; note: string; createdAt: number }[]; advance: { minor: number; method: string; status: string; reference: string; senderNumber: string; verifiedAt: number | null } };
   shipment: { courierName: string; trackingNumber: string; trackingUrl: string; dispatchNote: string; dispatchedAt: number | null };
   events: { actorType: string; event: string; fromStatus: string | null; toStatus: string | null; note: string; createdAt: number }[];
   proofs: { id: string; recipientName: string; note: string; deliveredAt: number; createdAt: number; submittedBy: string; hasFile: number }[];

@@ -34,6 +34,8 @@ function useCheckoutKey(quote: Quote | undefined) {
   return keys.current.get(state)!;
 }
 
+interface CodAdvance { mode: string; amount: number }
+
 export function Checkout() {
   useTitle("Checkout");
   const { user, session, refresh } = useSession();
@@ -41,11 +43,11 @@ export function Checkout() {
   const navigate = useNavigate();
   const book = useApi<Address[]>(user ? "/account/addresses" : null);
   const [addressId, setAddressId] = useState<string | null>(null);
-  const form = useForm({ address: { ...EMPTY_ADDRESS, district: savedDistrict } as AddressValues, email: "", service: "" as "" | "standard" | "express", paymentMethod: "cod" as PaymentMethod, transactionReference: "", senderNumber: "", saveAddress: false });
+  const form = useForm({ address: { ...EMPTY_ADDRESS, district: savedDistrict } as AddressValues, email: "", service: "" as "" | "standard" | "express", paymentMethod: "cod" as PaymentMethod, transactionReference: "", senderNumber: "", saveAddress: false, advanceMethod: "", advanceReference: "", advanceSenderNumber: "" });
   const { values, patch } = form;
   const a = values.address;
   const params = query({ district: a.district, area: a.area, service: values.service });
-  const page = useApi<{ quote: Quote; methods: PayMethod[] }>(session ? `/checkout${params}` : null);
+  const page = useApi<{ quote: Quote; methods: PayMethod[]; codAdvance: CodAdvance }>(session ? `/checkout${params}` : null);
   const quote = page.data?.quote;
   const key = useCheckoutKey(quote);
   const placed = useRef(false);
@@ -61,17 +63,27 @@ export function Checkout() {
   const service = quote?.service ?? "";
   const ready = Boolean(a.district && a.area && quote && quote.shipping.length);
 
+  // Cash on delivery can require an advance: what the seller configured, capped at half the total.
+  const codAdvance: CodAdvance = values.paymentMethod === "cod" ? page.data?.codAdvance ?? { mode: "none", amount: 0 } : { mode: "none", amount: 0 };
+  const wallets = (page.data?.methods ?? []).filter((m) => m.method !== "cod" && Boolean(m.isEnabled ?? 1));
+  const advanceWallet = wallets.find((m) => m.method === values.advanceMethod);
+  const advanceDue = values.paymentMethod === "cod" && codAdvance.amount > 0;
+  const advanceBlocked = advanceDue && (!values.advanceMethod || (Boolean(advanceWallet?.requiresReference) && !values.advanceReference.trim()) || wallets.length === 0);
+
   const submit = form.submit(async (v) => {
     if (!quote || !method) return;
     try {
-      const r = await api.post<{ invoiceId: string; accessToken: string | null }>("/checkout", { idempotencyKey: key, address: v.address, email: v.email, service, paymentMethod: method.method, transactionReference: v.transactionReference, senderNumber: v.senderNumber, expectedTotal: quote.total });
+      const r = await api.post<{ invoiceId: string; accessToken: string | null }>("/checkout", {
+        idempotencyKey: key, address: v.address, email: v.email, service, paymentMethod: method.method, transactionReference: v.transactionReference, senderNumber: v.senderNumber, expectedTotal: quote.total,
+        advanceMethod: v.advanceMethod, advanceReference: v.advanceReference, advanceSenderNumber: v.advanceSenderNumber,
+      });
       placed.current = true;
       if (r.accessToken) orderTokens.set(r.invoiceId, r.accessToken);
       if (v.saveAddress && user && addressId === "new") await api.post("/account/addresses", { label: "Home", address: v.address, isDefault: !book.data?.length }).catch(() => undefined);
       await refresh();
       navigate(`/orders/${r.invoiceId}?placed=1`, { replace: true });
     } catch (err) {
-      if (err instanceof ApiError && ["TOTAL_CHANGED", "CART_ISSUES", "INSUFFICIENT_STOCK", "COUPON_UNAVAILABLE", "PAYMENT_METHOD_UNAVAILABLE"].includes(err.code)) void page.reload();
+      if (err instanceof ApiError && ["TOTAL_CHANGED", "CART_ISSUES", "INSUFFICIENT_STOCK", "COUPON_UNAVAILABLE", "PAYMENT_METHOD_UNAVAILABLE", "ADVANCE_METHOD_UNAVAILABLE"].includes(err.code)) void page.reload();
       throw err;
     }
   });
@@ -80,7 +92,7 @@ export function Checkout() {
     <div className="page pt-6">
       <PageHead title="Checkout" />
       <Load of={page}>
-        {({ quote: q, methods }) => q.lines.length === 0 && !placed.current ? <Note title="Your cart is empty" action={<LinkButton size="sm" to="/products">Browse products</LinkButton>}>Add something before checking out.</Note> : (
+        {({ quote: q, methods, codAdvance: advance }) => q.lines.length === 0 && !placed.current ? <Note title="Your cart is empty" action={<LinkButton size="sm" to="/products">Browse products</LinkButton>}>Add something before checking out.</Note> : (
           <form onSubmit={submit} noValidate className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_23rem]">
             <div className="min-w-0 space-y-6">
               <FormError message={form.message} />
@@ -105,8 +117,44 @@ export function Checkout() {
                 <div className="space-y-2.5">
                   {methods.map((m) => (
                     <div key={m.method} className={cx("rounded-ctl border", method?.method === m.method && "border-brand ring-1 ring-brand")}>
-                      <label className="flex min-h-12 cursor-pointer items-center gap-3 px-3.5"><input type="radio" name="payment" className="size-4 accent-brand" checked={method?.method === m.method} onChange={() => patch({ paymentMethod: m.method })} /><span className="font-medium">{PAYMENT_METHOD_LABEL[m.method]}</span></label>
-                      {method?.method === m.method && (m.method === "cod" ? <p className="px-3.5 pb-3.5 text-sm whitespace-pre-line text-muted">{m.instructions || "Pay the courier when your parcel arrives."}</p> : (
+                      <label className="flex min-h-12 cursor-pointer items-center gap-3 px-3.5"><input type="radio" name="payment" className="size-4 accent-brand" checked={method?.method === m.method} onChange={() => patch({ paymentMethod: m.method })} /><span className="font-medium">{PAYMENT_METHOD_LABEL[m.method]}</span>{m.method === "cod" && advance.amount > 0 && <span className="text-sm text-muted">advance {money(advance.amount)}</span>}</label>
+                      {method?.method === m.method && (m.method === "cod" ? (
+                        <div className="space-y-4 px-3.5 pb-4">
+                          <p className="text-sm whitespace-pre-line text-muted">{m.instructions || "Pay the courier when your parcel arrives."}</p>
+                          {advance.amount > 0 && (
+                            <div className="space-y-3 rounded-ctl border border-line bg-sunken p-3.5">
+                              <div className="text-sm">
+                                <p className="font-medium">This store asks for an advance of {money(advance.amount)} before dispatch.</p>
+                                <p className="mt-1 text-muted">Pay it now with one of the store's methods below, then place the order. The seller checks the transaction and confirms; the rest, {money(Math.max(0, q.total - advance.amount))}, is paid on delivery.</p>
+                              </div>
+                              {wallets.length === 0 ? (
+                                <Note tone="warn">This store requires an advance but has no online payment method set up. Message the store before ordering.</Note>
+                              ) : (
+                                <>
+                                  <fieldset className="space-y-2">
+                                    <legend className="mb-1 text-sm font-medium">Pay the advance with</legend>
+                                    {wallets.map((w) => (
+                                      <label key={w.method} className={cx("flex min-h-11 cursor-pointer items-center gap-3 rounded-ctl border px-3", values.advanceMethod === w.method ? "border-brand bg-brand-soft/50 ring-1 ring-brand" : "bg-surface hover:bg-sunken/60")}>
+                                        <input type="radio" name="advanceMethod" className="size-4 accent-brand" checked={values.advanceMethod === w.method} onChange={() => patch({ advanceMethod: w.method })} />
+                                        <span className="text-sm"><span className="font-medium">{PAYMENT_METHOD_LABEL[w.method]}</span>{w.accountName && <span className="text-muted"> - {w.accountName}</span>}</span>
+                                      </label>
+                                    ))}
+                                  </fieldset>
+                                  {advanceWallet && (
+                                    <div className="space-y-3">
+                                      <WalletDetails m={advanceWallet} amount={advance.amount} />
+                                      <div className="grid gap-4 sm:grid-cols-2">
+                                        <Input label="Transaction ID" optional={!advanceWallet.requiresReference} autoCapitalize="characters" className="font-mono" hint={advanceWallet.requiresReference ? "It is in the confirmation message." : "You can add it later from the order page."} {...form.text("advanceReference")} />
+                                        <Input label="Number you paid from" optional type="tel" inputMode="tel" placeholder="01XXXXXXXXX" {...form.text("advanceSenderNumber")} />
+                                      </div>
+                                    </div>
+                                  )}
+                                </>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      ) : (
                         <div className="space-y-4 px-3.5 pb-4">
                           <WalletDetails m={m} amount={q.total} />
                           <div className="grid gap-4 sm:grid-cols-2"><Input label="Transaction ID" optional={!m.requiresReference} autoCapitalize="characters" className="font-mono" hint={m.requiresReference ? "It is in the confirmation message." : "You can add it later from the order page."} {...form.text("transactionReference")} /><Input label="Number you paid from" optional type="tel" inputMode="tel" placeholder="01XXXXXXXXX" {...form.text("senderNumber")} /></div>
@@ -122,10 +170,17 @@ export function Checkout() {
               <div className="box space-y-5 p-5">
                 <h2 className="text-base">Order from {q.store?.name}</h2>
                 <ul className="space-y-3">{q.lines.map((l) => <li key={l.variantId} className="flex gap-3"><Photo src={l.image} alt="" contain className="size-13 shrink-0 rounded-ctl border" /><div className="min-w-0 flex-1 text-sm"><p className="line-clamp-2 font-medium">{l.name}</p><p className="text-muted">{l.variantName ? `${l.variantName}, ` : ""}{l.quantity} × {money(l.unitPrice)}</p>{l.issue && <p className="text-danger">{l.issue}</p>}</div><span className="text-sm font-medium">{money(l.lineTotal)}</span></li>)}</ul>
-                <CouponBox q={q} params={params} onChange={(next) => page.setData({ quote: next, methods })} />
+                <CouponBox q={q} params={params} onChange={(next) => page.setData({ quote: next, methods, codAdvance: advance })} />
                 <Totals q={q} district={a.district} />
+                {values.paymentMethod === "cod" && advance.amount > 0 && (
+                  <div className="space-y-1.5 rounded-ctl bg-sunken p-3.5 text-sm">
+                    <p className="flex justify-between font-medium"><span>Advance due now</span><span>{money(advance.amount)}</span></p>
+                    <p className="flex justify-between text-muted"><span>Remaining on delivery</span><span>{money(Math.max(0, q.total - advance.amount))}</span></p>
+                    {advanceBlocked && <p className="text-copper">Choose how to pay the advance above to continue.</p>}
+                  </div>
+                )}
                 {q.issues.length > 0 && <Note tone="warn"><ul>{q.issues.map((i) => <li key={i}>{i}</li>)}</ul></Note>}
-                <Button type="submit" tone="primary" size="lg" className="w-full" busy={form.busy} disabled={!ready || q.issues.length > 0 || page.loading}>Place order, {money(q.total)}</Button>
+                <Button type="submit" tone="primary" size="lg" className="w-full" busy={form.busy} disabled={!ready || q.issues.length > 0 || page.loading || advanceBlocked}>Place order, {money(q.total)}</Button>
                 <p className="text-sm text-muted">By ordering you agree to the <Link to="/terms" className="underline">terms</Link> and this store's return policy.</p>
               </div>
             </div>

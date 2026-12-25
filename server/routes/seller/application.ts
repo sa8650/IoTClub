@@ -28,9 +28,9 @@ const DOC_KINDS = ["nid_front", "nid_back", "selfie", "trade_license", "other"] 
 
 application.get("/application", async (c) => {
   const user = requireUser(c);
-  const { policy, site } = await getSettings(c.var.db);
+  const { policy, site, verification } = await getSettings(c.var.db);
   const terms = { consentVersion: KYC_CONSENT_VERSION, retentionDaysAfterRejection: policy.kycRetentionDaysAfterRejection, retentionDaysAfterClosure: policy.kycRetentionDaysAfterClosure, applicationsOpen: site.allowSellerApplications };
-  if (!user.storeId) return c.json({ store: null, terms });
+  if (!user.storeId) return c.json({ store: null, terms, requirements: verification });
   const storeId = user.storeId;
   const [stores, verifications, documents, events] = await c.var.db.many<[Record<string, unknown>, Record<string, string | number | null>, Record<string, unknown>, Record<string, unknown>]>(
     c.var.db.stmt("SELECT s.id, s.name, s.slug, s.description, s.status, s.status_reason statusReason, s.business_type businessType, s.primary_category_id primaryCategoryId, s.business_address businessAddress, s.district, s.area, s.business_phone businessPhone, s.business_email businessEmail, s.logo_asset_id logoAssetId, m.object_key logo_key, s.approved_at approvedAt FROM seller_stores s LEFT JOIN media_assets m ON m.id = s.logo_asset_id WHERE s.id = ?", storeId),
@@ -48,6 +48,7 @@ application.get("/application", async (c) => {
     // The full number is never sent back, not even to its owner.
     identity: { nidLast4: v.nid_last4 ?? null, submittedAt: v.submitted_at ?? null, consentAt: v.consent_at ?? null, purgedAt: v.purged_at ?? null },
     documents, events, editable: EDITABLE.includes(store.status as string),
+    requirements: verification,
   });
 });
 
@@ -147,7 +148,11 @@ application.delete("/application/documents/:id", async (c) => {
 
 application.post("/application/submit", async (c) => {
   const user = await editableStore(c);
-  const body = await readBody(c, z.object({ consent: z.literal(true, { error: "Accept the privacy notice to submit." }), accurate: z.literal(true, { error: "Confirm that your information is accurate." }), note: optionalText(500), supportPhone: optionalPhone, supportEmail: optionalEmail }));
+  const req = (await getSettings(c.var.db, true)).verification;
+  const body = await readBody(c, z.object({
+    consent: req.requireIdentity ? z.literal(true, { error: "Accept the privacy notice to submit." }) : z.boolean().default(false),
+    accurate: z.literal(true, { error: "Confirm that your information is accurate." }), note: optionalText(500), supportPhone: optionalPhone, supportEmail: optionalEmail,
+  }));
   const { db } = c.var;
   const [rows, docs] = await db.many<[{ name: string; slug: string | null; legal_name_enc: string | null; nid_number_enc: string | null; nid_fingerprint: string | null }, { kind: string }]>(
     db.stmt("SELECT s.name, s.slug, v.legal_name_enc, v.nid_number_enc, v.nid_fingerprint FROM seller_stores s JOIN seller_verifications v ON v.store_id = s.id WHERE s.id = ?", user.storeId),
@@ -155,7 +160,18 @@ application.post("/application/submit", async (c) => {
   );
   const row = rows[0]!;
   const kinds = docs.map((d) => d.kind);
-  const missing = [!row.legal_name_enc && "personal information", !row.slug && "store information", !row.nid_number_enc && "NID number", !kinds.includes("nid_front") && "NID front image", !kinds.includes("nid_back") && "NID back image"].filter(Boolean);
+  // Which identity details and documents are mandatory follows the admin's verification settings.
+  const missing: string[] = [];
+  if (!row.slug) missing.push("store information");
+  if (req.requireIdentity) {
+    if (req.requirePersonal && !row.legal_name_enc) missing.push("personal information");
+    if (req.requireNidNumber && !row.nid_number_enc) missing.push("NID number");
+    if (req.requireNidFront && !kinds.includes("nid_front")) missing.push("NID front image");
+    if (req.requireNidBack && !kinds.includes("nid_back")) missing.push("NID back image");
+    if (req.requireSelfie && !kinds.includes("selfie")) missing.push("a selfie photo");
+    if (req.requireTradeLicense && !kinds.includes("trade_license")) missing.push("a trade licence");
+    if (req.requireExtraDocuments && !kinds.includes("other")) missing.push("a supporting document");
+  }
   if (missing.length) throw badRequest(`Complete these first: ${missing.join(", ")}.`, "APPLICATION_INCOMPLETE", { missing });
   const duplicate = await db.one<{ n: number }>("SELECT COUNT(*) n FROM seller_verifications WHERE nid_fingerprint = ? AND store_id <> ?", row.nid_fingerprint, user.storeId);
   const now = Date.now();

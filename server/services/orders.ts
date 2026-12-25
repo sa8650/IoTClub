@@ -15,6 +15,8 @@ type ActorType = "customer" | "seller" | "admin" | "system";
 export interface CheckoutInput {
   idempotencyKey: string; fullName: string; phone: string; email: string; addressLine: string; district: string; area: string; postalCode: string; instructions: string;
   service: "standard" | "express"; paymentMethod: PaymentMethod; transactionReference: string; senderNumber: string; expectedTotal: number;
+  /** Cash-on-delivery advance: which of the seller's wallets pays it, and its transaction details. */
+  advanceMethod: string; advanceReference: string; advanceSenderNumber: string;
 }
 
 /** Keeps the denormalised stock figure on the product in step with its variants. */
@@ -65,6 +67,32 @@ export async function placeOrder(c: Ctx, input: CheckoutInput): Promise<{ invoic
     if (used) throw conflict("This transaction ID was already used for another order.", "REFERENCE_USED");
   }
 
+  // The seller's cash-on-delivery advance: the delivery fee, or a custom amount capped at half the total.
+  let advanceMinor = 0;
+  let advanceMethod = "";
+  let advanceReference = "";
+  let advanceSenderNumber = "";
+  let advanceStatus = "none";
+  if (isCod) {
+    const cfg = (await db.one<{ mode: string; minor: number }>("SELECT cod_advance_mode mode, cod_advance_minor minor FROM seller_stores WHERE id = ?", quote.store.id))!;
+    const charged = cfg.mode === "delivery" ? shipping.fee : cfg.mode === "custom" ? Math.min(cfg.minor, Math.floor(quote.total / 2)) : 0;
+    if (charged > 0) {
+      if (!input.advanceMethod) throw new AppError(422, "VALIDATION", "Choose how to pay the advance.", { fields: { advanceMethod: "Choose one of the seller's payment methods." } });
+      const advanceAccount = await db.one<{ requires_reference: number }>("SELECT requires_reference FROM seller_payment_methods WHERE store_id = ? AND method = ? AND is_enabled = 1", quote.store.id, input.advanceMethod);
+      if (!advanceAccount) throw conflict("The seller does not accept this payment method for the advance.", "ADVANCE_METHOD_UNAVAILABLE");
+      advanceReference = input.advanceReference.toUpperCase();
+      if (advanceAccount.requires_reference && !advanceReference) throw new AppError(422, "VALIDATION", "Enter the transaction ID from your payment app.", { fields: { advanceReference: "Enter the transaction ID from your payment app." } });
+      if (advanceReference) {
+        const used = await db.one<{ n: number }>("SELECT COUNT(*) n FROM payments p JOIN orders o ON o.id = p.order_id WHERE (p.transaction_reference = ?1 OR p.advance_reference = ?1) AND o.store_id = ?2 AND p.status <> 'failed'", advanceReference, quote.store.id);
+        if (used!.n) throw conflict("This transaction ID was already used for another order.", "REFERENCE_USED");
+      }
+      advanceMinor = charged;
+      advanceMethod = input.advanceMethod;
+      advanceSenderNumber = input.advanceSenderNumber;
+      advanceStatus = advanceReference ? "awaiting_verification" : "pending";
+    }
+  }
+
   const now = Date.now();
   const orderId = newId("ord");
   const invoiceId = `INV-${new Date(now).toISOString().slice(2, 7).replace("-", "")}-${randomCode(8)}`;
@@ -99,12 +127,13 @@ export async function placeOrder(c: Ctx, input: CheckoutInput): Promise<{ invoic
       syncStockStatement(db, "id IN (SELECT product_id FROM order_items WHERE order_id = ?)", orderId),
       db.stmt("INSERT INTO invoices (id, order_id, store_id, user_id, total_minor, issued_at) VALUES (?,?,?,?,?,?)", invoiceId, orderId, quote.store.id, user?.id ?? null, quote.total, now),
       db.stmt(
-        "INSERT INTO payments (id, order_id, method, status, amount_minor, account_snapshot, transaction_reference, sender_number, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO payments (id, order_id, method, status, amount_minor, account_snapshot, transaction_reference, sender_number, advance_minor, advance_method, advance_status, advance_reference, advance_sender_number, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         paymentId, orderId, input.paymentMethod, paymentStatus, quote.total,
         JSON.stringify(method && !isCod ? { accountType: method.account_type, accountName: method.account_name, accountNumber: method.account_number, instructions: method.instructions } : { instructions: method?.instructions ?? "" }),
-        reference, isCod ? "" : input.senderNumber, now, now,
+        reference, isCod ? "" : input.senderNumber, advanceMinor, advanceMethod, advanceStatus, advanceReference, advanceSenderNumber, now, now,
       ),
-      db.stmt("INSERT INTO payment_events (id, payment_id, actor_type, actor_id, to_status, note, created_at) VALUES (?,?,?,?,?,?,?)", newId("pev"), paymentId, "customer", user?.id ?? null, paymentStatus, isCod ? "Cash on delivery selected" : reference ? "Transaction ID submitted by the customer" : "Awaiting payment", now),
+      db.stmt("INSERT INTO payment_events (id, payment_id, actor_type, actor_id, to_status, note, created_at) VALUES (?,?,?,?,?,?,?)", newId("pev"), paymentId, "customer", user?.id ?? null, paymentStatus,
+        advanceMinor > 0 ? `Cash on delivery selected, ${formatMoney(advanceMinor)} advance due` : isCod ? "Cash on delivery selected" : reference ? "Transaction ID submitted by the customer" : "Awaiting payment", now),
       db.stmt("INSERT INTO shipments (id, order_id, created_at, updated_at) VALUES (?,?,?,?)", newId("shp"), orderId, now, now),
       eventStatement(db, orderId, "customer", user?.id ?? null, "Order placed", null, "placed"),
       ...(quote.coupon ? [
@@ -121,7 +150,7 @@ export async function placeOrder(c: Ctx, input: CheckoutInput): Promise<{ invoic
       db.stmt(
         `INSERT INTO product_daily_stats (product_id, day, orders, units) SELECT product_id, ?, 1, SUM(quantity) FROM order_items WHERE order_id = ? GROUP BY product_id
          ON CONFLICT (product_id, day) DO UPDATE SET orders = orders + 1, units = units + excluded.units`, dayIndex(now), orderId),
-      notifyStmt(db, seller.owner_id, "seller", { kind: "order_new", title: `New order ${invoiceId}`, body: `${quote.itemCount} item(s), ${formatMoney(quote.total)}, ${PAYMENT_METHOD_LABEL[input.paymentMethod]}`, link: `/seller/orders/${orderId}` }),
+      notifyStmt(db, seller.owner_id, "seller", { kind: "order_new", title: `New order ${invoiceId}`, body: `${quote.itemCount} item(s), ${formatMoney(quote.total)}, ${PAYMENT_METHOD_LABEL[input.paymentMethod]}${advanceMinor > 0 ? `, ${formatMoney(advanceMinor)} advance to verify` : ""}`, link: `/seller/orders/${orderId}` }),
       ...(user ? [notifyStmt(db, user.id, "customer", { kind: "order_placed", title: `Order ${invoiceId} received`, body: `${quote.store.name} will confirm it soon.`, link: `/orders/${invoiceId}` })] : []),
     ]);
   } catch (err) {
@@ -136,7 +165,7 @@ export async function placeOrder(c: Ctx, input: CheckoutInput): Promise<{ invoic
     throw err;
   }
 
-  const rows: [string, string][] = [["Store", quote.store.name], ["Items", String(quote.itemCount)], ["Subtotal", formatMoney(quote.subtotal)], ...(quote.discount ? [["Coupon", `- ${formatMoney(quote.discount)}`] as [string, string]] : []), ["Delivery", formatMoney(shipping.fee)], ["Total", formatMoney(quote.total)], ["Payment", PAYMENT_METHOD_LABEL[input.paymentMethod]]];
+  const rows: [string, string][] = [["Store", quote.store.name], ["Items", String(quote.itemCount)], ["Subtotal", formatMoney(quote.subtotal)], ...(quote.discount ? [["Coupon", `- ${formatMoney(quote.discount)}`] as [string, string]] : []), ["Delivery", formatMoney(shipping.fee)], ...(advanceMinor ? [["Advance now", formatMoney(advanceMinor)] as [string, string]] : []), ["Total", formatMoney(quote.total)], ["Payment", PAYMENT_METHOD_LABEL[input.paymentMethod]]];
   background(c, async () => {
     const to = input.email || user?.email;
     if (to) await sendEmail(c, to, input.fullName, "orderPlaced", templates.orderPlaced(input.fullName, invoiceId, rows, orderPath(invoiceId, accessToken)), { email: seller.email, name: quote.store!.name });
@@ -174,11 +203,12 @@ async function guarded(db: Db, statements: D1PreparedStatement[]): Promise<void>
 export interface OrderCore {
   id: string; store_id: string; user_id: string | null; status: OrderStatus; customer_name: string; customer_email: string; checkout_key: string; total_minor: number; cancel_requested_at: number | null;
   delivered_at: number | null; invoice_id: string; payment_id: string; payment_method: PaymentMethod; payment_status: PaymentStatus; refunded_minor: number; shipment_id: string; store_name: string; owner_id: string; seller_email: string; return_window_days: number;
+  advance_minor: number; advance_status: string;
 }
 export async function orderCore(db: Db, where: string, ...params: string[]): Promise<OrderCore> {
   const row = await db.one<OrderCore>(
     `SELECT o.id, o.store_id, o.user_id, o.status, o.customer_name, o.customer_email, o.checkout_key, o.total_minor, o.cancel_requested_at, o.delivered_at, i.id invoice_id, p.id payment_id, p.method payment_method,
-            p.status payment_status, p.refunded_minor, sh.id shipment_id, s.name store_name, s.owner_id, u.email seller_email, s.return_window_days
+            p.status payment_status, p.refunded_minor, p.advance_minor, p.advance_status, sh.id shipment_id, s.name store_name, s.owner_id, u.email seller_email, s.return_window_days
      FROM orders o JOIN invoices i ON i.order_id = o.id JOIN payments p ON p.order_id = o.id JOIN shipments sh ON sh.order_id = o.id JOIN seller_stores s ON s.id = o.store_id JOIN users u ON u.id = s.owner_id WHERE ${where}`, ...params,
   );
   if (!row) throw notFound("Order");
@@ -213,6 +243,10 @@ export async function advanceOrder(c: Ctx, o: OrderCore, input: StatusInput, ext
   if (!ORDER_TRANSITIONS[o.status].includes(to)) throw conflict(`An order that is "${ORDER_STATUS_LABEL[o.status]}" cannot move to "${ORDER_STATUS_LABEL[to]}".`, "INVALID_TRANSITION", { allowed: ORDER_TRANSITIONS[o.status] });
   const shipping = to === "shipped";
   if (shipping && o.payment_method !== "cod" && o.payment_status !== "verified") throw conflict("Verify the customer's payment before dispatching this order.", "PAYMENT_NOT_VERIFIED");
+  // A cash-on-delivery order with an unpaid advance cannot be accepted or sent.
+  const advanceDue = (o.advance_minor ?? 0) > 0 && o.advance_status !== "verified";
+  if (to === "confirmed" && advanceDue) throw conflict("Confirm the advance payment before accepting this order.", "ADVANCE_NOT_VERIFIED");
+  if (shipping && advanceDue) throw conflict("Confirm the advance payment before dispatching this order.", "ADVANCE_NOT_VERIFIED");
   const now = Date.now();
   const stamp = to === "confirmed" ? "confirmed_at" : shipping ? "shipped_at" : to === "delivered" ? "delivered_at" : null;
   await guarded(db, [
@@ -312,7 +346,7 @@ export async function orderView(db: Db, orderId: string, audience: "customer" | 
               p.slug, COALESCE(m.thumb_key, m.object_key) image_key, rv.id reviewId, rv.rating
        FROM order_items oi JOIN products p ON p.id = oi.product_id LEFT JOIN media_assets m ON m.id = oi.image_asset_id LEFT JOIN product_reviews rv ON rv.order_id = oi.order_id AND rv.product_id = oi.product_id WHERE oi.order_id = ?`, orderId),
     db.stmt(`SELECT actor_type actorType, event, from_status fromStatus, to_status toStatus, note, created_at createdAt FROM order_events WHERE order_id = ? ${audience === "customer" ? "AND is_public = 1" : ""} ORDER BY created_at, rowid`, orderId),
-    db.stmt("SELECT id, method, status, amount_minor amount, refunded_minor refunded, account_snapshot, transaction_reference reference, sender_number senderNumber, verified_at verifiedAt FROM payments WHERE order_id = ?", orderId),
+    db.stmt("SELECT id, method, status, amount_minor amount, refunded_minor refunded, account_snapshot, transaction_reference reference, sender_number senderNumber, verified_at verifiedAt,\n            advance_minor advanceMinor, advance_method advanceMethod, advance_status advanceStatus, advance_reference advanceReference, advance_sender_number advanceSenderNumber, advance_verified_at advanceVerifiedAt FROM payments WHERE order_id = ?", orderId),
     db.stmt("SELECT e.actor_type actorType, e.from_status fromStatus, e.to_status toStatus, e.note, e.created_at createdAt FROM payment_events e JOIN payments p ON p.id = e.payment_id WHERE p.order_id = ? ORDER BY e.created_at, e.rowid", orderId),
     db.stmt("SELECT id, courier_name courierName, tracking_number trackingNumber, tracking_url trackingUrl, dispatch_note dispatchNote, dispatched_at dispatchedAt FROM shipments WHERE order_id = ?", orderId),
     db.stmt("SELECT d.id, d.recipient_name recipientName, d.note, d.delivered_at deliveredAt, d.created_at createdAt, u.full_name submittedBy, d.asset_id IS NOT NULL hasFile FROM delivery_proofs d JOIN shipments s ON s.id = d.shipment_id LEFT JOIN users u ON u.id = d.submitted_by WHERE s.order_id = ? ORDER BY d.created_at", orderId),
@@ -321,7 +355,7 @@ export async function orderView(db: Db, orderId: string, audience: "customer" | 
   const o = orders[0];
   if (!o) throw notFound("Order");
   const payment = payments[0]!;
-  const { account_snapshot, ...paymentFields } = payment;
+  const { account_snapshot, advanceMinor, advanceMethod, advanceStatus, advanceReference, advanceSenderNumber, advanceVerifiedAt, ...paymentFields } = payment;
   return {
     id: o.id, invoiceId: o.invoice_id as string, issuedAt: o.issued_at as number, status: o.status, createdAt: o.created_at as number, updatedAt: o.updated_at as number, isGuest: !o.user_id,
     customer: { name: o.customer_name, phone: o.customer_phone, email: o.customer_email },
@@ -331,7 +365,14 @@ export async function orderView(db: Db, orderId: string, audience: "customer" | 
     couponCode: o.coupon_code, subtotal: o.subtotal_minor, discount: o.discount_minor, shippingFee: o.shipping_minor, total: o.total_minor, itemCount: o.item_count,
     shippingService: o.shipping_service, minDays: o.shipping_min_days, maxDays: o.shipping_max_days,
     cancelRequestedAt: o.cancel_requested_at, cancelRequestReason: o.cancel_request_reason, cancelledBy: o.cancelled_by, cancelNote: o.cancel_note, deliveredAt: o.delivered_at as number | null, shippedAt: o.shipped_at,
-    payment: { ...paymentFields, account: JSON.parse(account_snapshot as string) as Record<string, string>, events: paymentEvents }, shipment: shipments[0], events, proofs, returns,
+    payment: {
+      ...paymentFields,
+      account: JSON.parse(account_snapshot as string) as Record<string, string>, events: paymentEvents,
+      advance: {
+        minor: Number(advanceMinor ?? 0), method: String(advanceMethod ?? ""), status: String(advanceStatus ?? "none"),
+        reference: String(advanceReference ?? ""), senderNumber: String(advanceSenderNumber ?? ""), verifiedAt: (advanceVerifiedAt as number | null) ?? null,
+      },
+    }, shipment: shipments[0], events, proofs, returns,
     nextStatuses: audience === "seller" ? ORDER_TRANSITIONS[o.status] : [], nextPaymentStatuses: audience === "seller" ? PAYMENT_TRANSITIONS[payment.status as PaymentStatus].filter((s) => s !== "awaiting_verification") : [],
   };
 }

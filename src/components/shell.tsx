@@ -176,7 +176,7 @@ function Footer() {
   const groups: [string, [string, string][]][] = [
     ["Shop", [["/products", "All products"], ["/categories", "Categories"], ["/brands", "Brands"], ["/stores", "Stores"]]],
     ["Help", [["/track-order", "Track an order"], ["/help", "Help"], ["/shipping-policy", "Shipping"], ["/return-policy", "Returns"], ["/contact", "Contact"]]],
-    ["Company", [["/about", "About"], ["/sell", "Sell with us"], ["/terms", "Terms"], ["/privacy", "Privacy"]]],
+    ["Company", [["/company", "Company"], ["/about", "About"], ["/sell", "Sell with us"], ["/terms", "Terms"], ["/privacy", "Privacy"]]],
   ];
   return (
     <footer className="no-print mt-16 border-t bg-surface">
@@ -220,6 +220,76 @@ export function TopNotices() {
   );
 }
 
+interface AnnouncementModal { type: "promotion" | "warning"; title: string; message: string; image: string; link: string; frequency: "session" | "period"; periodHours: number }
+/** Dismissal key per announcement content, so an edit shows the dialog again. */
+const announceKey = (frequency: string, m: AnnouncementModal): string => {
+  const raw = `${m.title}|${m.message}|${m.image}|${m.link}`;
+  let h = 5381;
+  for (let i = 0; i < raw.length; i++) h = ((h << 5) + h + raw.charCodeAt(i)) >>> 0;
+  return `iotclub:announce:${frequency}:${h.toString(36)}`;
+};
+
+/** The narrow scrolling announcement bar above the site header. */
+function AnnouncementBar() {
+  const { session } = useSession();
+  const bar = session?.announcements?.bar;
+  if (!bar?.text) return null;
+  const copy = (
+    <span className="marquee py-1.5 text-sm font-medium">
+      {[0, 1].map((half) => (
+        <span key={half} aria-hidden={half === 1 || undefined} className="flex shrink-0 items-center">
+          {[0, 1, 2].map((n) => <span key={n} className="px-6">{bar.text}</span>)}
+        </span>
+      ))}
+    </span>
+  );
+  const inner = <div className="overflow-hidden bg-brand text-brand-ink">{copy}</div>;
+  if (!bar.link) return <div className="no-print">{inner}</div>;
+  return bar.link.startsWith("http")
+    ? <div className="no-print"><a href={bar.link} target="_blank" rel="noreferrer noopener" className="block">{inner}</a></div>
+    : <div className="no-print"><Link to={bar.link} className="block">{inner}</Link></div>;
+}
+
+/** The promotional or warning dialog, shown once per session or once per visitor within a period. */
+function AnnouncementDialog() {
+  const { session } = useSession();
+  const modal = session?.announcements?.modal ?? null;
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!modal) return;
+    const key = announceKey(modal.frequency, modal);
+    if (modal.frequency === "session") { if (sessionStorage.getItem(key)) return; }
+    else { const seen = Number(localStorage.getItem(key) || 0); if (seen && Date.now() - seen < modal.periodHours * 3_600_000) return; }
+    const timer = window.setTimeout(() => setOpen(true), 500);
+    return () => window.clearTimeout(timer);
+  }, [modal]);
+  if (!modal) return null;
+  const dismiss = () => {
+    setOpen(false);
+    const key = announceKey(modal.frequency, modal);
+    if (modal.frequency === "session") sessionStorage.setItem(key, "1");
+    else localStorage.setItem(key, String(Date.now()));
+  };
+  return (
+    <Dialog open={open} onClose={dismiss} title={modal.title} wide={Boolean(modal.image)}>
+      <div className="flex flex-wrap gap-4">
+        {modal.image && <img src={modal.image} alt="" className="h-44 w-full rounded-box object-cover sm:w-64" />}
+        <div className="min-w-0 flex-1">
+          <p className={cx("text-sm font-medium", modal.type === "warning" ? "text-copper" : "text-brand")}>{modal.type === "warning" ? "Notice" : "Promotion"}</p>
+          <p className="mt-2 whitespace-pre-line [overflow-wrap:anywhere]">{modal.message}</p>
+          {modal.link && (
+            <div className="mt-4">
+              {modal.link.startsWith("http")
+                ? <a href={modal.link} target="_blank" rel="noreferrer noopener" className={buttonClass("primary", "sm")} onClick={dismiss}>Open</a>
+                : <Link to={modal.link} className={buttonClass("primary", "sm")} onClick={dismiss}>Open</Link>}
+            </div>
+          )}
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
 export const RouteFallback = () => <div className="page py-20 text-center text-muted" role="status">Loading</div>;
 
 export function ShopLayout() {
@@ -227,8 +297,10 @@ export function ShopLayout() {
   return (
     <div className="flex min-h-dvh flex-col max-lg:pb-[calc(3.6rem+env(safe-area-inset-bottom))]">
       <a href="#main" className="sr-only z-50 rounded-ctl bg-surface px-4 py-2 focus:not-sr-only focus:absolute focus:top-2 focus:left-2">Skip to content</a>
+      <AnnouncementBar />
       <Header onMenu={() => setMenu(true)} />
       <TopNotices />
+      <AnnouncementDialog />
       <main id="main" tabIndex={-1} className="flex-1 outline-none"><Suspense fallback={<RouteFallback />}><Outlet /></Suspense></main>
       <Footer />
       <BottomBar onMenu={() => setMenu(true)} />

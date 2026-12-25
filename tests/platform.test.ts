@@ -156,7 +156,7 @@ describe("every GET route", () => {
       for (const [, path] of source.matchAll(/^\w+\.get\("([^"]+)"/gm)) {
         if (/evidence|documents|proofs|\/file/.test(path!)) continue;
         const customer = (await w.one("SELECT id FROM users WHERE email = 'buyer@shop.test'")).id as string;
-        const fill = path!.replace(":slug", path!.startsWith("/stores") ? shop.slug : board.slug).replace(":invoiceId", invoiceId).replace(/:(id|productId|storeId)/, () =>
+        const fill = path!.replace(":slug", path!.startsWith("/stores") ? shop.slug : path!.startsWith("/pages/") ? "help" : board.slug).replace(":invoiceId", invoiceId).replace(/:(id|productId|storeId)/, () =>
           /orders/.test(path!) ? orderId : /products/.test(path!) ? board.id : /customers/.test(path!) ? customer : /stores|verification|ranking/.test(path!) ? shop.storeId : "ID");
         if (fill.includes("ID") || fill.includes(":")) { seen.push(`skip ${prefix}${path}`); continue; }
         const r = await who().get(`${prefix}${fill}`);
@@ -171,5 +171,47 @@ describe("every GET route", () => {
   it("covers every route file", () => {
     const files = readdirSync(new URL("../server/routes/", import.meta.url), { recursive: true }).map(String).filter((f) => f.endsWith(".ts")).map((f) => f.replace(/\.ts$/, ""));
     expect(files.filter((f) => !routes.some(([r]) => r === f) && f !== "auth" && !f.endsWith("index"))).toEqual([]);
+  });
+});
+
+const emptyModal = { enabled: false, type: "promotion", title: "", message: "", imageAssetId: "", link: "", frequency: "session", periodHours: 24, startsAt: 0, endsAt: 0 };
+describe("site notices", () => {
+  it("reach the session without a deployment, and incomplete popups are refused", async () => {
+    await admin.ok("PUT", "/admin/announcements", { bar: { enabled: true, text: "Free delivery inside Dhaka this week", link: "/shipping-policy" }, modal: emptyModal });
+    const seen = await w.visitor().ok("GET", "/session");
+    expect(seen.announcements.bar).toEqual({ text: "Free delivery inside Dhaka this week", link: "/shipping-policy" });
+    expect(seen.announcements.modal).toBe(null);
+    const bad = await admin.put("/admin/announcements", { bar: { enabled: false, text: "", link: "" }, modal: { ...emptyModal, enabled: true } });
+    expect(bad.status).toBe(400);
+    await admin.ok("PUT", "/admin/announcements", { bar: { enabled: false, text: "", link: "" }, modal: { ...emptyModal, enabled: true, title: "Monsoon sale", message: "Up to 30% off selected boards.", link: "/products" } });
+    const withModal = await w.visitor().ok("GET", "/session");
+    expect(withModal.announcements.modal).toMatchObject({ type: "promotion", title: "Monsoon sale", frequency: "session" });
+    await admin.ok("PUT", "/admin/announcements", { bar: { enabled: false, text: "", link: "" }, modal: emptyModal });
+  });
+});
+
+describe("public pages", () => {
+  it("keep published copy live while drafts stay private, with tokens filled in", async () => {
+    const before = await w.visitor().ok("GET", "/pages/help");
+    expect(before.title).toBe("Help");
+    await admin.ok("PUT", "/admin/pages/help", { title: "Help centre", content: "Ask us anything through [contact](/contact)." });
+    expect((await w.visitor().ok("GET", "/pages/help")).title).toBe("Help");
+    await admin.ok("POST", "/admin/pages/help/publish");
+    const after = await w.visitor().ok("GET", "/pages/help");
+    expect(after.title).toBe("Help centre");
+    expect(after.content).toContain("[contact](/contact).");
+    expect((await w.visitor().get("/pages/not-a-page")).status).toBe(404);
+    expect((await buyer.get("/admin/pages")).status).toBe(403);
+  });
+
+  it("replace settings tokens with their live values", async () => {
+    const site = await w.visitor().ok("GET", "/session");
+    await admin.ok("PUT", "/admin/pages/about", { title: "About {{siteName}}", content: "Built for {{siteName}}; returns within {{returnDays}} days." });
+    await admin.ok("POST", "/admin/pages/about/publish");
+    const about = await w.visitor().ok("GET", "/pages/about");
+    expect(about.title).toBe(`About ${site.site.siteName}`);
+    expect(about.content).not.toContain("{{");
+    expect(about.content).toContain(site.site.siteName);
+    expect(about.content).toContain(`${site.policy.defaultReturnDays} days`);
   });
 });

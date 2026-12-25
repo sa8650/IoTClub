@@ -33,7 +33,7 @@ function Banners({ items }: { items: Banner[] }) {
           {b.subtitle && <p className="mt-3 text-white/85 sm:text-lg">{b.subtitle}</p>}
           <span className={buttonClass("plain", "lg", "mt-6 border-transparent! bg-white! text-[#0a2e24]! hover:bg-white/90!")}>{b.ctaLabel || "Shop now"}</span>
         </div>
-        {items.length > 1 && <div className="absolute right-3 bottom-3 z-30 flex items-center gap-1 rounded-ctl bg-black/45"><IconButton label="Previous banner" icon={ChevronLeft} className="text-white hover:bg-white/15" onClick={() => setAt((at + items.length - 1) % items.length)} /><span className="text-sm">{(at % items.length) + 1} of {items.length}</span><IconButton label="Next banner" icon={ChevronRight} className="text-white hover:bg-white/15" onClick={() => setAt(at + 1)} /></div>}
+        {items.length > 1 && <div className="absolute right-3 bottom-3 z-30 flex items-center gap-1 rounded-ctl bg-black/45"><IconButton label="Previous banner" icon={ChevronLeft} className="text-white hover:bg-white/15" onClick={() => setAt((at + items.length - 1) % items.length)} /><IconButton label="Next banner" icon={ChevronRight} className="text-white hover:bg-white/15" onClick={() => setAt(at + 1)} /></div>}
       </div>
     </section>
   );

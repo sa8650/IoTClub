@@ -1,7 +1,8 @@
 import { Hono } from "hono";
 import { hasPermission } from "../../shared/domain";
 import { isDistrict } from "../../shared/locations";
-import type { AppEnv } from "../env";
+import { DEFAULT_SETTINGS, PAGE_KEYS, type PageKey } from "../../shared/settings";
+import type { AppEnv, Ctx } from "../env";
 import { likeTerm, paged, readPage } from "../lib/db";
 import { background } from "../lib/email";
 import { conflict, notFound } from "../lib/errors";
@@ -39,6 +40,45 @@ storefront.get("/session", async (c) => {
     counts: { cart: cartCount?.n ?? 0, notifications: unread?.notifications ?? 0, messages: unread?.messages ?? 0, storeMessages: unread?.store_messages ?? 0, wishlist: unread?.wishlist ?? 0 },
     site: { siteName, tagline, supportEmail, supportPhone, officeAddress, allowGuestCheckout, allowSellerApplications, maintenanceMessage, titleSuffix: settings.seo.titleSuffix },
     policy: { defaultReturnDays: settings.policy.defaultReturnDays, kycRetentionDaysAfterRejection: settings.policy.kycRetentionDaysAfterRejection, kycRetentionDaysAfterClosure: settings.policy.kycRetentionDaysAfterClosure },
+    announcements: await siteAnnouncements(c),
+  });
+});
+
+/** Announcements bar + modal for this visitor: resolved, window-checked, image turned into a URL. */
+async function siteAnnouncements(c: Ctx): Promise<{ bar: { text: string; link: string } | null; modal: { type: "promotion" | "warning"; title: string; message: string; image: string; link: string; frequency: "session" | "period"; periodHours: number } | null }> {
+  const { announcements } = await getSettings(c.var.db, true);
+  const now = Date.now();
+  const bar = announcements.bar.enabled && announcements.bar.text.trim() ? { text: announcements.bar.text, link: announcements.bar.link } : null;
+  const m = announcements.modal;
+  if (!m.enabled || !m.title || !m.message || (m.startsAt !== 0 && m.startsAt > now) || (m.endsAt !== 0 && m.endsAt < now)) return { bar, modal: null };
+  let image = "";
+  if (m.imageAssetId) {
+    const asset = await c.var.db.one<{ object_key: string } | null>("SELECT object_key FROM media_assets WHERE id = ?", m.imageAssetId);
+    image = asset ? mediaUrl(asset.object_key) ?? "" : "";
+  }
+  return { bar, modal: { type: m.type, title: m.title, message: m.message, image, link: m.link, frequency: m.frequency, periodHours: m.periodHours } };
+}
+
+/** One editable public page: the published copy, or the built-in default until an admin publishes. */
+storefront.get("/pages/:slug", async (c) => {
+  const slug = c.req.param("slug");
+  if (!PAGE_KEYS.includes(slug as PageKey)) throw notFound("Page");
+  const { pages, site, policy } = await getSettings(c.var.db, true);
+  const key = slug as PageKey;
+  const stored = pages[key];
+  const fallback = DEFAULT_SETTINGS.pages[key];
+  const tokens: Record<string, string> = {
+    siteName: site.siteName,
+    returnDays: String(policy.defaultReturnDays),
+    retentionRejection: String(policy.kycRetentionDaysAfterRejection),
+    retentionClosure: String(policy.kycRetentionDaysAfterClosure),
+  };
+  const fill = (value: string): string => value.replace(/\{\{(\w+)\}\}/g, (match, name: string) => tokens[name] ?? match);
+  return c.json({
+    slug: key,
+    title: fill(stored.publishedTitle || fallback.title),
+    content: fill(stored.publishedContent || fallback.content),
+    updatedAt: stored.updatedAt || 0,
   });
 });
 

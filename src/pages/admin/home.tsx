@@ -1,4 +1,4 @@
-import { BadgeCheck, Bell, ChartNoAxesColumn, ClipboardList, Flag, FolderTree, LayoutDashboard, LayoutTemplate, LifeBuoy, MapPinned, Package, ScrollText, Search, ServerCog, Settings, ShieldCheck, Star, Store, Tags, Ticket, Users } from "lucide-react";
+import { BadgeCheck, Bell, ChartNoAxesColumn, ClipboardList, FileText, Flag, FolderTree, LayoutDashboard, LayoutTemplate, LifeBuoy, Megaphone, MapPinned, Package, ScrollText, Search, ServerCog, Settings, ShieldCheck, Star, Store, Tags, Ticket, Users } from "lucide-react";
 import { Navigate, Outlet, useLocation } from "react-router";
 import type { OrderStatus } from "../../../shared/domain";
 import { Status } from "../../components/bits";
@@ -14,7 +14,7 @@ const MENU: { label?: string; items: (NavItem & { need: string })[] }[] = [
   { label: "Orders", items: [{ to: "/admin/orders", label: "Orders", icon: ClipboardList, need: "orders.view" }, { to: "/admin/shipping", label: "Delivery coverage", icon: MapPinned, need: "orders.view" }, { to: "/admin/coupons", label: "Coupons", icon: Ticket, need: "coupons.moderate" }] },
   { label: "Trust", items: [{ to: "/admin/support", label: "Support", icon: LifeBuoy, need: "support.manage" }, { to: "/admin/reports", label: "Reports", icon: Flag, need: "reports.manage" }, { to: "/admin/reviews", label: "Reviews and questions", icon: Star, need: "reviews.moderate" }] },
   { label: "Catalogue", items: [{ to: "/admin/products", label: "Products", icon: Package, need: "products.view" }, { to: "/admin/categories", label: "Categories", icon: FolderTree, need: "catalog.manage" }, { to: "/admin/brands", label: "Brands", icon: Tags, need: "catalog.manage" }, { to: "/admin/search", label: "Search words", icon: Search, need: "catalog.manage" }, { to: "/admin/ranking", label: "Ranking", icon: ChartNoAxesColumn, need: "ranking.manage" }] },
-  { label: "Website", items: [{ to: "/admin/banners", label: "Homepage", icon: LayoutTemplate, need: "content.manage" }, { to: "/admin/notifications", label: "Announcements", icon: Bell, need: "notifications.manage" }, { to: "/admin/settings", label: "Settings", icon: Settings, need: "settings.manage" }] },
+  { label: "Website", items: [{ to: "/admin/banners", label: "Homepage", icon: LayoutTemplate, need: "content.manage" }, { to: "/admin/notices", label: "Site notices", icon: Megaphone, need: "content.manage" }, { to: "/admin/pages", label: "Pages", icon: FileText, need: "content.manage" }, { to: "/admin/notifications", label: "Announcements", icon: Bell, need: "notifications.manage" }, { to: "/admin/settings", label: "Settings", icon: Settings, need: "settings.manage" }] },
   { label: "System", items: [{ to: "/admin/security", label: "Roles and access", icon: ShieldCheck, need: "roles.manage" }, { to: "/admin/audit", label: "Audit log", icon: ScrollText, need: "audit.view" }, { to: "/admin/setup", label: "Setup status", icon: ServerCog, need: "overview.view" }] },
 ];
 

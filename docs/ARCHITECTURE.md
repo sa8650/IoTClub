@@ -24,7 +24,7 @@ There is one D1 database (`DB`) and one R2 bucket (`STORAGE`). Which ones is cho
 
 ## Settings and secrets
 
-`platform_settings` holds one JSON value per group: site, email, seo, policy and ranking. Defaults are in `shared/settings.ts`, so a new setting needs no migration. Instances cache settings for up to 15 seconds.
+`platform_settings` holds one JSON value per group: site, email, seo, policy, verification, announcements, pages and ranking. Defaults are in `shared/settings.ts`, so a new setting needs no migration. Instances cache settings for up to 15 seconds. The `pages` group also carries the editable copy of the public pages: a draft and, once published, the copy visitors see.
 
 Secrets are never settings. `SESSION_SECRET` keys the hashes of sessions and codes. The key for identity data is derived from it separately with HKDF. A site that ran an earlier version with its own `NID_ENCRYPTION_KEY` must keep that secret: it is only used to read data that was stored with it.
 

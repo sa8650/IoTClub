@@ -1,11 +1,12 @@
 import { Hono } from "hono";
 import { PERMISSIONS } from "../../../shared/domain";
-import { DEFAULT_SETTINGS, type AllSettings } from "../../../shared/settings";
+import { DEFAULT_SETTINGS, PAGE_KEYS, type AllSettings, type PageKey } from "../../../shared/settings";
 import { inspectConfig, type AppEnv, type Ctx } from "../../env";
 import { newId } from "../../lib/crypto";
 import { likeTerm, paged, readPage } from "../../lib/db";
 import { checkEmail, emailGap, sendEmail, templates } from "../../lib/email";
 import { badRequest, conflict, forbidden, isConstraintError, notFound } from "../../lib/errors";
+import { assertOwnAssets } from "../../lib/media";
 import { pendingMigrations } from "../../lib/migrations";
 import { auditStmt } from "../../lib/notify";
 import { limit } from "../../lib/ratelimit";
@@ -72,15 +73,74 @@ platform.post("/setup/maintenance", async (c) => {
 
 platform.get("/settings", async (c) => {
   requirePermission(c, "settings.manage");
-  const { site, email: sender, seo, policy } = await getSettings(c.var.db, true);
-  return c.json({ site, email: sender, seo, policy, defaults: { site: DEFAULT_SETTINGS.site, seo: DEFAULT_SETTINGS.seo } });
+  const { site, email: sender, seo, policy, verification } = await getSettings(c.var.db, true);
+  return c.json({ site, email: sender, seo, policy, verification, defaults: { site: DEFAULT_SETTINGS.site, seo: DEFAULT_SETTINGS.seo } });
 });
 const SETTINGS = {
   site: z.object({ siteName: text("Site name", 2, 40), tagline: optionalText(120), supportEmail: optionalEmail, supportPhone: optionalText(30), officeAddress: optionalText(200), requireProductReview: z.boolean(), allowGuestCheckout: z.boolean(), allowSellerApplications: z.boolean(), maintenanceMessage: optionalText(200) }),
   email: z.object({ senderEmail: email, senderName: optionalText(70) }),
   seo: z.object({ titleSuffix: text("Title suffix", 1, 40), homeTitle: text("Homepage title", 5, 120), homeDescription: text("Homepage description", 20, 300), socialImageUrl: optionalUrl, allowIndexing: z.boolean() }),
   policy: z.object({ defaultReturnDays: z.number().int().min(0).max(60), maxReturnDays: z.number().int().min(0).max(90), kycRetentionDaysAfterRejection: z.number().int().min(7).max(730), kycRetentionDaysAfterClosure: z.number().int().min(30).max(2555), notificationRetentionDays: z.number().int().min(30).max(730) }),
+  verification: z.object({
+    requireIdentity: z.boolean(), requirePersonal: z.boolean(), requireNidNumber: z.boolean(), requireNidFront: z.boolean(), requireNidBack: z.boolean(),
+    requireSelfie: z.boolean(), requireTradeLicense: z.boolean(), requireExtraDocuments: z.boolean(),
+  }),
 } as const;
+
+// ------------------------------------------------- site-wide announcements
+
+const siteLink = z.string().trim().max(300).refine((v) => v === "" || v.startsWith("/") || /^https?:\/\//.test(v), "Use a link on this site that starts with /, or a full https address.");
+const ANNOUNCEMENTS = z.object({
+  bar: z.object({ enabled: z.boolean(), text: z.string().trim().max(300), link: siteLink }),
+  modal: z.object({
+    enabled: z.boolean(), type: z.enum(["promotion", "warning"]), title: z.string().trim().max(90), message: z.string().trim().max(2000),
+    imageAssetId: z.string().trim().max(60), link: siteLink, frequency: z.enum(["session", "period"]),
+    periodHours: z.number().int().min(1).max(720), startsAt: z.number().int().min(0), endsAt: z.number().int().min(0),
+  }),
+});
+platform.get("/announcements", async (c) => {
+  requirePermission(c, "content.manage");
+  return c.json((await getSettings(c.var.db, true)).announcements);
+});
+platform.put("/announcements", async (c) => {
+  const user = requirePermission(c, "content.manage");
+  const body = await readBody(c, ANNOUNCEMENTS);
+  if (body.modal.enabled && (!body.modal.title || !body.modal.message)) throw badRequest("Give the popup a title and a message, or switch it off.");
+  if (body.bar.enabled && !body.bar.text) throw badRequest("Write the bar text, or switch it off.");
+  if (body.modal.imageAssetId) await assertOwnAssets(c, [body.modal.imageAssetId], ["banner"]);
+  await saveSettings(c.var.db, "announcements", body, user.id);
+  await c.var.db.batch([auditStmt(c, "settings.announcements", "settings", "announcements", "Changed site announcements", { keys: Object.keys(body) })]);
+  return c.json({ ok: true });
+});
+
+// -------------------------------------------------------- public page editor
+
+platform.get("/pages", async (c) => {
+  requirePermission(c, "content.manage");
+  return c.json((await getSettings(c.var.db, true)).pages);
+});
+const PAGE_DRAFT = z.object({ title: text("Page title", 1, 120), content: z.string().trim().max(60_000, "Keep the page under 60,000 characters.").min(1, "Write the page content.") });
+const pageKey = (raw: string): PageKey => {
+  if (!PAGE_KEYS.includes(raw as PageKey)) throw notFound("Page");
+  return raw as PageKey;
+};
+platform.put("/pages/:slug", async (c) => {
+  const user = requirePermission(c, "content.manage");
+  const slug = pageKey(c.req.param("slug"));
+  const body = await readBody(c, PAGE_DRAFT);
+  await saveSettings(c.var.db, "pages", { [slug]: { ...body, updatedAt: Date.now() } } as Partial<AllSettings["pages"]>, user.id);
+  await c.var.db.batch([auditStmt(c, "settings.page_draft", "page", slug, `Edited the ${slug} page draft`)]);
+  return c.json({ ok: true });
+});
+platform.post("/pages/:slug/publish", async (c) => {
+  const user = requirePermission(c, "content.manage");
+  const slug = pageKey(c.req.param("slug"));
+  const page = (await getSettings(c.var.db, true)).pages[slug];
+  if (!page.title.trim() || !page.content.trim()) throw badRequest("Write the title and content before publishing.");
+  await saveSettings(c.var.db, "pages", { [slug]: { publishedTitle: page.title, publishedContent: page.content, updatedAt: Date.now() } } as Partial<AllSettings["pages"]>, user.id);
+  await c.var.db.batch([auditStmt(c, "settings.page_published", "page", slug, `Published the ${slug} page`)]);
+  return c.json({ ok: true });
+});
 platform.put("/settings/:group", async (c) => {
   const user = requirePermission(c, "settings.manage");
   const group = c.req.param("group") as keyof typeof SETTINGS;

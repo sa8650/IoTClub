@@ -1,4 +1,4 @@
-import { ArrowLeftRight, BadgeCheck, Banknote, FileText, Minus, Plus, ShieldCheck, ShoppingCart, Truck } from "lucide-react";
+import { ArrowLeftRight, BadgeCheck, Banknote, ChevronDown, FileText, Minus, Plus, ShieldCheck, ShoppingCart, Truck } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { CONDITION_LABEL } from "../../../shared/domain";
@@ -121,13 +121,20 @@ function View({ p }: { p: ProductView }) {
   const first = p.variants.find((v) => v.stock > 0) ?? p.variants[0]!;
   const [variantId, setVariantId] = useState(first.id);
   const [qty, setQty] = useState(1);
+  // Questions and reviews start folded; the headings open and close them like an accordion.
+  const [folded, setFolded] = useState({ reviews: true, questions: true });
   const v = p.variants.find((x) => x.id === variantId) ?? first;
   const { busy, add } = useAddToCart();
   const discount = v.listPrice > v.price ? Math.floor(((v.listPrice - v.price) / v.listPrice) * 100) : 0;
   const gone = v.stock <= 0;
   const blocked = p.status !== "published" ? "This listing is not public. Only you can see it." : !p.store.isOpen ? p.store.closedMessage || "This store is closed for now." : null;
   useEffect(() => { rememberProduct(p.id); if (!p.isOwner && p.status === "published") api.post(`/products/${p.id}/view`).catch(() => undefined); }, [p.id, p.isOwner, p.status]);
-  useEffect(() => { if (hash) requestAnimationFrame(() => document.getElementById(hash.slice(1))?.scrollIntoView()); }, [hash]);
+  useEffect(() => {
+    const id = hash.slice(1);
+    if (id === "reviews" || id === "questions") setFolded((f) => ({ ...f, [id]: false }));
+    if (hash) requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView());
+  }, [hash]);
+  const toggle = (key: "reviews" | "questions") => setFolded((f) => ({ ...f, [key]: !f[key] }));
   const returnDays = p.store.returnWindowDays;
   return (
     <div className="page pt-5">
@@ -181,8 +188,24 @@ function View({ p }: { p: ProductView }) {
           {(p.datasheetUrl || p.documentationUrl) && <div className="mt-4 flex flex-wrap gap-2">{p.datasheetUrl && <a href={p.datasheetUrl} target="_blank" rel="noopener nofollow" className={buttonClass("plain", "sm")}><FileText className="size-4" aria-hidden />Datasheet</a>}{p.documentationUrl && <a href={p.documentationUrl} target="_blank" rel="noopener nofollow" className={buttonClass("plain", "sm")}><FileText className="size-4" aria-hidden />Documentation</a>}</div>}
         </section>
       </div>
-      <section id="reviews" aria-labelledby="reviews-h" className="mt-12"><h2 id="reviews-h" className="mb-4 text-xl">Reviews</h2><ProductReviews productId={p.id} average={p.ratingAvg} /></section>
-      <section id="questions" aria-labelledby="questions-h" className="mt-12"><h2 id="questions-h" className="mb-4 text-xl">Questions</h2><Questions p={p} /></section>
+      <section id="reviews" aria-labelledby="reviews-h" className="mt-12">
+        <h2 id="reviews-h" className="mb-4">
+          <button type="button" aria-expanded={!folded.reviews} onClick={() => toggle("reviews")} className="flex w-full items-center justify-between gap-3 text-left text-xl font-medium">
+            Reviews
+            <ChevronDown className={cx("size-5 text-muted transition-transform", !folded.reviews && "rotate-180")} aria-hidden />
+          </button>
+        </h2>
+        {!folded.reviews && <ProductReviews productId={p.id} average={p.ratingAvg} />}
+      </section>
+      <section id="questions" aria-labelledby="questions-h" className="mt-12">
+        <h2 id="questions-h" className="mb-4">
+          <button type="button" aria-expanded={!folded.questions} onClick={() => toggle("questions")} className="flex w-full items-center justify-between gap-3 text-left text-xl font-medium">
+            Questions
+            <ChevronDown className={cx("size-5 text-muted transition-transform", !folded.questions && "rotate-180")} aria-hidden />
+          </button>
+        </h2>
+        {!folded.questions && <Questions p={p} />}
+      </section>
       {p.related.length > 0 && <section className="mt-12"><h2 className="mb-4 text-xl">Similar products</h2><ProductGrid items={p.related.slice(0, 10)} /></section>}
       {p.moreFromStore.length > 0 && <section className="mt-12"><h2 className="mb-4 text-xl">More from {p.store.name}</h2><ProductGrid items={p.moreFromStore.slice(0, 5)} /></section>}
     </div>

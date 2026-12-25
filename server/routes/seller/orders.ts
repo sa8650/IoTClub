@@ -17,7 +17,7 @@ const ownOrder = (c: Ctx): Promise<OrderCore> => orderCore(c.var.db, "o.id = ? A
 
 export const ORDER_GROUPS: Record<string, string> = {
   new: "o.status = 'placed'", preparing: "o.status IN ('confirmed', 'processing', 'packed')", dispatch: "o.status = 'ready_for_dispatch'", transit: "o.status IN ('shipped', 'in_transit', 'out_for_delivery')", failed: "o.status = 'delivery_failed'",
-  delivered: "o.status = 'delivered'", closed: "o.status IN ('cancelled', 'returned')", payment: "p.status = 'awaiting_verification' AND o.status <> 'cancelled'", returns: "EXISTS (SELECT 1 FROM return_requests r WHERE r.order_id = o.id AND r.status IN ('requested', 'approved', 'received', 'escalated'))", cancel_requests: "o.cancel_requested_at IS NOT NULL AND o.status <> 'cancelled'",
+  delivered: "o.status = 'delivered'", closed: "o.status IN ('cancelled', 'returned')", payment: "(p.status = 'awaiting_verification' OR (p.advance_minor > 0 AND p.advance_status IN ('pending', 'awaiting_verification'))) AND o.status <> 'cancelled'", returns: "EXISTS (SELECT 1 FROM return_requests r WHERE r.order_id = o.id AND r.status IN ('requested', 'approved', 'received', 'escalated'))", cancel_requests: "o.cancel_requested_at IS NOT NULL AND o.status <> 'cancelled'",
   delivery: "o.status IN ('packed', 'ready_for_dispatch', 'shipped', 'in_transit', 'out_for_delivery', 'delivery_failed')",
 };
 
@@ -55,6 +55,30 @@ orders.post("/orders/:id/status", async (c) => {
   const o = await ownOrder(c);
   const body = await readBody(c, z.object({ status: z.enum(Object.keys(ORDER_STATUS_LABEL) as [OrderStatus, ...OrderStatus[]]), note: optionalText(400), location: optionalText(120) }));
   await advanceOrder(c, o, body);
+  return c.json(await orderView(c.var.db, o.id, "seller"));
+});
+
+/** The seller checks the buyer's cash-on-delivery advance: confirm it, or fail it for a corrected reference. */
+orders.post("/orders/:id/advance", async (c) => {
+  const o = await ownOrder(c);
+  const body = await readBody(c, z.object({ decision: z.enum(["verified", "failed"]), note: optionalText(300) }));
+  if ((o.advance_minor ?? 0) <= 0) throw conflict("This order has no advance payment.", "NO_ADVANCE");
+  if (!["pending", "awaiting_verification"].includes(o.advance_status)) throw conflict("This advance payment was already decided.", "INVALID_TRANSITION");
+  const now = Date.now();
+  const heading = body.decision === "verified" ? "Advance payment confirmed" : "Advance payment needs attention";
+  const changed = await c.var.db.run(
+    "UPDATE payments SET advance_status = ?, advance_verified_by = ?, advance_verified_at = ?, updated_at = ? WHERE id = ? AND advance_minor > 0 AND advance_status IN ('pending', 'awaiting_verification')",
+    body.decision, c.var.user!.id, body.decision === "verified" ? now : null, now, o.payment_id,
+  );
+  if (!changed) throw conflict("This order was just updated by someone else. Refresh to see the latest status.", "STALE_STATUS");
+  await c.var.db.batch([
+    c.var.db.stmt("INSERT INTO payment_events (id, payment_id, actor_type, actor_id, from_status, to_status, note, created_at) VALUES (?,?,?,?,?,?,?,?)", newId("pev"), o.payment_id, "seller", c.var.user!.id, o.advance_status, body.decision, body.note || heading, now),
+    eventStatement(c.var.db, o.id, "seller", c.var.user!.id, heading, o.advance_status, body.decision, body.note),
+  ]);
+  await tellBuyer(c, o, heading,
+    body.decision === "verified" ? `The seller confirmed your advance of ${formatMoney(o.advance_minor)}. The order will be accepted next.`
+      : `The advance of ${formatMoney(o.advance_minor)} could not be matched. Open the order page and submit the correct transaction ID.`,
+    [["Advance", formatMoney(o.advance_minor)]]);
   return c.json(await orderView(c.var.db, o.id, "seller"));
 });
 
