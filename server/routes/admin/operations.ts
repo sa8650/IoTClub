@@ -3,8 +3,8 @@ import { TICKET_STATUS_LABEL, type TicketStatus } from "../../../shared/domain";
 import type { AppEnv, Ctx } from "../../env";
 import { newId } from "../../lib/crypto";
 import { likeTerm, paged, readPage } from "../../lib/db";
-import { badRequest, notFound } from "../../lib/errors";
-import { assertOwnAssets, mediaUrl, servePrivateAsset } from "../../lib/media";
+import { AppError, badRequest, notFound } from "../../lib/errors";
+import { assertOwnAssets, deleteUnusedAssets, mediaUrl, servePrivateAsset } from "../../lib/media";
 import { auditStmt, notifyStmt } from "../../lib/notify";
 import { requirePermission } from "../../lib/session";
 import { dateMs, id, optionalText, readBody, text, z } from "../../lib/validate";
@@ -172,7 +172,13 @@ operations.get("/banners", async (c) => {
 const internalLink = z.string().trim().max(300).regex(/^\/(?!\/)[^\s]*$/, "Use a link on this site that starts with /.");
 async function saveBanner(c: Ctx, bannerId: string | null) {
   requirePermission(c, "content.manage");
-  const b = await readBody(c, z.object({ title: text("Title", 3, 90), subtitle: optionalText(200), ctaLabel: optionalText(30), link: internalLink.default("/products"), imageAssetId: id.nullish(), position: z.number().int().min(0).max(99).default(0), isActive: z.boolean().default(true), startsAt: dateMs, endsAt: dateMs }));
+  const b = await readBody(c, z.object({ title: optionalText(90), subtitle: optionalText(200), ctaLabel: optionalText(30), showTitle: z.boolean().optional(), showSubtitle: z.boolean().optional(), showCta: z.boolean().optional(), link: internalLink.default("/products"), imageAssetId: id.nullish(), position: z.number().int().min(0).max(99).default(0), isActive: z.boolean().default(true), startsAt: dateMs, endsAt: dateMs }));
+  const showTitle = b.showTitle ?? b.title.trim().length > 0;
+  const showSubtitle = b.showSubtitle ?? b.subtitle.trim().length > 0;
+  const showCta = b.showCta ?? b.ctaLabel.trim().length > 0;
+  if (showTitle && b.title.trim().length < 3) throw new AppError(422, "VALIDATION", "Write a title, or turn the title off to use the photo on its own.", { fields: { title: "Write a title of at least 3 characters, or turn the title off." } });
+  if (showSubtitle && !b.subtitle.trim()) throw new AppError(422, "VALIDATION", "Write the text, or turn the text off.", { fields: { subtitle: "Write the text, or turn the text off." } });
+  if (showCta && !b.ctaLabel.trim()) throw new AppError(422, "VALIDATION", "Write the button words, or turn the button off.", { fields: { ctaLabel: "Write the button words, or turn the button off." } });
   const { db } = c.var;
   const old = bannerId ? await db.one<{ image_asset_id: string | null }>("SELECT image_asset_id FROM homepage_banners WHERE id = ?", bannerId) : null;
   if (bannerId && !old) throw notFound("Banner");
@@ -180,18 +186,22 @@ async function saveBanner(c: Ctx, bannerId: string | null) {
   const target = bannerId ?? newId("bnr");
   const now = Date.now();
   await db.batch([
-    db.stmt("INSERT INTO homepage_banners (id, title, subtitle, cta_label, link, image_asset_id, position, is_active, starts_at, ends_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (id) DO UPDATE SET title = excluded.title, subtitle = excluded.subtitle, cta_label = excluded.cta_label, link = excluded.link, image_asset_id = excluded.image_asset_id, position = excluded.position, is_active = excluded.is_active, starts_at = excluded.starts_at, ends_at = excluded.ends_at, updated_at = excluded.updated_at",
-      target, b.title, b.subtitle, b.ctaLabel, b.link, b.imageAssetId ?? null, b.position, b.isActive, b.startsAt, b.endsAt, now, now),
-    auditStmt(c, bannerId ? "banner.updated" : "banner.created", "banner", target, b.title),
+    db.stmt("INSERT INTO homepage_banners (id, title, subtitle, cta_label, show_title, show_subtitle, show_cta, link, image_asset_id, position, is_active, starts_at, ends_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (id) DO UPDATE SET title = excluded.title, subtitle = excluded.subtitle, cta_label = excluded.cta_label, show_title = excluded.show_title, show_subtitle = excluded.show_subtitle, show_cta = excluded.show_cta, link = excluded.link, image_asset_id = excluded.image_asset_id, position = excluded.position, is_active = excluded.is_active, starts_at = excluded.starts_at, ends_at = excluded.ends_at, updated_at = excluded.updated_at",
+      target, b.title, b.subtitle, b.ctaLabel, showTitle ? 1 : 0, showSubtitle ? 1 : 0, showCta ? 1 : 0, b.link, b.imageAssetId ?? null, b.position, b.isActive, b.startsAt, b.endsAt, now, now),
+    auditStmt(c, bannerId ? "banner.updated" : "banner.created", "banner", target, b.title || "Image-only banner"),
   ]);
+  await deleteUnusedAssets(c, [old?.image_asset_id]);
   return target;
 }
 operations.post("/banners", async (c) => c.json({ id: await saveBanner(c, null) }, 201));
 operations.put("/banners/:id", async (c) => c.json({ id: await saveBanner(c, c.req.param("id")) }));
 operations.delete("/banners/:id", async (c) => {
   requirePermission(c, "content.manage");
+  const old = await c.var.db.one<{ image_asset_id: string | null }>("SELECT image_asset_id FROM homepage_banners WHERE id = ?", c.req.param("id"));
+  if (!old) throw notFound("Banner");
   if (!(await c.var.db.run("DELETE FROM homepage_banners WHERE id = ?", c.req.param("id")))) throw notFound("Banner");
   await c.var.db.batch([auditStmt(c, "banner.deleted", "banner", c.req.param("id"), "Banner deleted")]);
+  await deleteUnusedAssets(c, [old.image_asset_id]);
   return c.json({ ok: true });
 });
 

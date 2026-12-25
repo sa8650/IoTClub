@@ -21,13 +21,13 @@ export async function homepage(c: Ctx, district: string, recentIds: string[]) {
   const shipsTo = isDistrict(district) ? district : "";
   const recent = JSON.stringify(recentIds.slice(0, 20));
   const userId = c.var.user?.id ?? "";
-  const [sections, banners] = await db.many<[Section, { id: string; title: string; subtitle: string; cta_label: string; link: string; image_key: string | null }]>(
+  const [sections, banners] = await db.many<[Section, { id: string; title: string; subtitle: string; cta_label: string; show_title: number; show_subtitle: number; show_cta: number; link: string; image_key: string | null }]>(
     db.stmt("SELECT key, title, subtitle, item_limit FROM homepage_sections WHERE is_enabled = 1 ORDER BY position"),
     db.stmt(
       `SELECT * FROM (
-         SELECT b.id, b.title, b.subtitle, b.cta_label, m.object_key image_key,
+         SELECT b.id, b.title, b.subtitle, b.cta_label, b.show_title, b.show_subtitle, b.show_cta, m.object_key image_key,
                 CASE WHEN b.destination_type = 'store' THEN '/store/' || st.slug
-                     WHEN b.destination_type = 'product' AND p.status = 'published' AND p.store_id = b.store_id THEN '/products/' || p.slug
+                     WHEN b.destination_type = 'product' AND p.status = 'published' AND p.store_id = b.store_id THEN '/product/' || p.slug
                      ELSE b.link END link,
                 b.seller_id IS NOT NULL is_seller, b.position, b.created_at
          FROM homepage_banners b
@@ -78,7 +78,14 @@ export async function homepage(c: Ctx, district: string, recentIds: string[]) {
   const ids = chosen.filter(({ section }) => !isStore(section.key)).flatMap(({ rows }) => rows.map((r) => r.id as string));
   const cards = new Map((await cardsByIds(db, [...new Set(ids)])).map((p) => [p.id, p]));
   return {
-    banners: banners.map((b) => ({ id: b.id, title: b.title, subtitle: b.subtitle, ctaLabel: b.cta_label, link: b.link, image: mediaUrl(b.image_key) })),
+    // Overlay elements reach the homepage only where the seller switched them on; a photo-only banner sends empty strings.
+    banners: banners.map((b) => ({
+      id: b.id,
+      title: b.show_title && b.title ? b.title : "",
+      subtitle: b.show_subtitle ? b.subtitle : "",
+      ctaLabel: b.show_cta ? b.cta_label : "",
+      link: b.link, image: mediaUrl(b.image_key),
+    })),
     sections: chosen.map(({ section, rows }) => ({
       key: section.key, title: section.key === "regional" ? `Delivers to ${shipsTo}` : section.title, subtitle: section.subtitle,
       ...(isStore(section.key) ? { stores: (rows as unknown as StoreCardRow[]).map(toStoreCard) } : { products: rows.map((r) => cards.get(r.id as string)).filter(Boolean) }),

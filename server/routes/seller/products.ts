@@ -6,7 +6,7 @@ import { newId, randomCode } from "../../lib/crypto";
 import { likeTerm, paged, readPage } from "../../lib/db";
 import { background } from "../../lib/email";
 import { AppError, badRequest, conflict, isConstraintError, notFound } from "../../lib/errors";
-import { assertOwnAssets, mediaUrl } from "../../lib/media";
+import { assertOwnAssets, deleteUnusedAssets, mediaUrl } from "../../lib/media";
 import { notifyAdminsStmt } from "../../lib/notify";
 import { requireApprovedStore } from "../../lib/session";
 import { getSettings } from "../../lib/settings";
@@ -129,6 +129,11 @@ async function saveProduct(c: Ctx, existing: { id: string; status: string; publi
   });
   const kept = new Set(variants.map((v) => v.variantId));
   const removed = current.filter((x) => !kept.has(x.id));
+  // Images this save is about to replace. They are cleaned up only after the batch below succeeds,
+  // and only when nothing (a variant, an old order) still references them.
+  const replacedImages = existing ? (await db.all<{ id: string | null }>(
+    "SELECT asset_id id FROM product_images WHERE product_id = ? UNION SELECT image_asset_id FROM product_variants WHERE product_id = ? UNION SELECT primary_image_id FROM products WHERE id = ?",
+    productId, productId, productId)).map((r) => r.id) : [];
   const cheapest = [...variants].sort((a, b) => (a.salePrice ?? a.price) - (b.salePrice ?? b.price))[0]!;
   const sellPrice = cheapest.salePrice ?? cheapest.price;
   const discount = Math.floor(((cheapest.price - sellPrice) / cheapest.price) * 100);
@@ -162,6 +167,7 @@ async function saveProduct(c: Ctx, existing: { id: string; status: string; publi
     if (isConstraintError(err, "sku")) throw new AppError(422, "VALIDATION", "Another product in your store already uses one of these SKUs.", { fields: { sku: "This SKU is already used in your store." } });
     throw err;
   }
+  await deleteUnusedAssets(c, replacedImages);
   await indexProducts(db, [productId]);
   background(c, () => recomputeProducts(db, [productId], existing ? "Listing updated" : "Listing created"));
   return { id: productId, status };
@@ -202,9 +208,13 @@ products.delete("/products/:id", async (c) => {
   const row = await ownProduct(c);
   const { db } = c.var;
   if (await db.one("SELECT 1 FROM order_items WHERE product_id = ? LIMIT 1", row.id)) throw conflict("This product appears in past orders, so it can only be archived.", "PRODUCT_ORDERED");
+  const images = (await db.all<{ id: string | null }>(
+    "SELECT asset_id id FROM product_images WHERE product_id = ? UNION SELECT image_asset_id FROM product_variants WHERE product_id = ? UNION SELECT primary_image_id FROM products WHERE id = ?",
+    row.id, row.id, row.id)).map((r) => r.id);
   await db.run("UPDATE products SET status = 'archived' WHERE id = ?", row.id);
   await indexProducts(db, [row.id]);
   await db.run("DELETE FROM products WHERE id = ?", row.id);
+  await deleteUnusedAssets(c, images);
   return c.json({ ok: true });
 });
 

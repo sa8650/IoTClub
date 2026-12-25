@@ -5,7 +5,7 @@ import { newId } from "../../lib/crypto";
 import { paged, readPage } from "../../lib/db";
 import { background } from "../../lib/email";
 import { badRequest, conflict, isConstraintError, notFound } from "../../lib/errors";
-import { assertOwnAssets, mediaUrl } from "../../lib/media";
+import { assertOwnAssets, deleteUnusedAssets, mediaUrl } from "../../lib/media";
 import { notifyStmt } from "../../lib/notify";
 import { requireApprovedStore, requireStore } from "../../lib/session";
 import { getSettings } from "../../lib/settings";
@@ -61,9 +61,11 @@ store.patch("/store", async (c) => {
     returnWindowDays: z.number().int().min(0).max(policy.maxReturnDays, `The marketplace allows at most ${policy.maxReturnDays} days.`), handlingDays: z.number().int().min(0).max(30), supportPhone: optionalPhone, supportEmail: optionalEmail, showSupportContact: z.boolean(), logoAssetId: id.nullish(), bannerAssetId: id.nullish(),
   }));
   await assertOwnAssets(c, [body.logoAssetId, body.bannerAssetId], ["store"]);
+  const replaced = await c.var.db.one<{ logo_asset_id: string | null; banner_asset_id: string | null }>("SELECT logo_asset_id, banner_asset_id FROM seller_stores WHERE id = ?", user.storeId);
   await c.var.db.run(
     "UPDATE seller_stores SET description = ?, announcement = ?, is_open = ?, closed_message = ?, return_policy = ?, shipping_policy = ?, return_window_days = ?, handling_days = ?, support_phone = ?, support_email = ?, show_support_contact = ?, logo_asset_id = ?, banner_asset_id = ?, updated_at = ? WHERE id = ?",
     body.description, body.announcement, body.isOpen, body.closedMessage, body.returnPolicy, body.shippingPolicy, body.returnWindowDays, body.handlingDays, body.supportPhone, body.supportEmail, body.showSupportContact, body.logoAssetId ?? null, body.bannerAssetId ?? null, Date.now(), user.storeId);
+  await deleteUnusedAssets(c, [replaced?.logo_asset_id, replaced?.banner_asset_id]);
   return c.json({ ok: true });
 });
 

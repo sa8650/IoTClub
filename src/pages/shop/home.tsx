@@ -22,17 +22,24 @@ function Banners({ items }: { items: Banner[] }) {
     return () => clearInterval(timer);
   }, [items.length, paused]);
   const b = items[at % items.length]!;
+  // The photo stays clear: text sits on a small translucent panel of its own, and only the
+  // elements the seller switched on appear at all. Nothing is drawn over an image-only banner.
+  const overlay = Boolean(b.title || b.subtitle || b.ctaLabel);
   return (
     <section aria-label="Highlights" className="page pt-5" onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)} onFocus={() => setPaused(true)} onBlur={() => setPaused(false)}>
       <div className="relative grid min-h-64 overflow-hidden rounded-box bg-[#0a2e24] text-white sm:min-h-80">
         {b.image && <img key={b.id} src={b.image} alt="" fetchPriority="high" onError={(e) => { e.currentTarget.style.display = "none"; }} className="enter absolute inset-0 size-full object-cover" />}
-        {b.image && <div className="absolute inset-0 bg-gradient-to-r from-black/75 via-black/45 to-transparent" />}
-        {b.link && <Link to={b.link} className="absolute inset-0 z-10 cursor-pointer" aria-label={b.title} />}
-        <div className="pointer-events-none relative z-20 flex max-w-xl flex-col items-start justify-center p-6 sm:p-10">
-          <h1 className="text-2xl sm:text-4xl">{b.title}</h1>
-          {b.subtitle && <p className="mt-3 text-white/85 sm:text-lg">{b.subtitle}</p>}
-          <span className={buttonClass("plain", "lg", "mt-6 border-transparent! bg-white! text-[#0a2e24]! hover:bg-white/90!")}>{b.ctaLabel || "Shop now"}</span>
-        </div>
+        {b.link && <Link to={b.link} className="absolute inset-0 z-10 cursor-pointer" aria-label={b.title || "Open promotion"} />}
+        {!b.title && <h1 className="sr-only">Featured promotions</h1>}
+        {overlay && (
+          <div className="pointer-events-none relative z-20 flex max-w-xl flex-col items-start justify-center p-6 sm:p-10">
+            <div className="rounded-box bg-black/35 px-5 py-4 backdrop-blur-[2px] sm:px-6 sm:py-5">
+              {b.title && <h1 className="text-2xl sm:text-4xl">{b.title}</h1>}
+              {b.subtitle && <p className="mt-2 text-white/90 sm:text-lg">{b.subtitle}</p>}
+              {b.ctaLabel && <span className={buttonClass("plain", "lg", "mt-4 border-transparent! bg-white! text-[#0a2e24]! hover:bg-white/90!")}>{b.ctaLabel}</span>}
+            </div>
+          </div>
+        )}
         {items.length > 1 && <div className="absolute right-3 bottom-3 z-30 flex items-center gap-1 rounded-ctl bg-black/45"><IconButton label="Previous banner" icon={ChevronLeft} className="text-white hover:bg-white/15" onClick={() => setAt((at + items.length - 1) % items.length)} /><IconButton label="Next banner" icon={ChevronRight} className="text-white hover:bg-white/15" onClick={() => setAt(at + 1)} /></div>}
       </div>
     </section>

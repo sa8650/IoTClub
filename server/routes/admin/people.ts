@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { isArea, isDistrict } from "../../../shared/locations";
 import type { RankingSettings } from "../../../shared/settings";
 import { DEFAULT_SETTINGS } from "../../../shared/settings";
 import type { AppEnv, Ctx } from "../../env";
@@ -11,7 +12,7 @@ import { auditStmt, notifyStmt } from "../../lib/notify";
 import { requirePermission } from "../../lib/session";
 import { getSettings, saveSettings } from "../../lib/settings";
 import { hasPermission } from "../../../shared/domain";
-import { optionalText, readBody, text, z } from "../../lib/validate";
+import { optionalEmail, optionalPhone, optionalText, readBody, text, z } from "../../lib/validate";
 import { purgeIdentity } from "../../services/maintenance";
 import { RANKING_VERSION, recomputeProducts, recomputeSellers, recomputeStore, resetRanking, setOverride } from "../../services/ranking";
 import { kycContext } from "../seller/application";
@@ -89,7 +90,7 @@ people.get("/stores/:id", async (c) => {
   requirePermission(c, "sellers.view");
   const storeId = c.req.param("id");
   const [rows, ranks, violations, orders, events] = await c.var.db.many<[Record<string, unknown>, { score: number; tier: string; breakdown: string; override_points: number | null; override_reason: string }, Record<string, unknown>, Record<string, number>, Record<string, unknown>]>(
-    c.var.db.stmt("SELECT s.id, s.name, s.slug, s.description, s.status, s.status_reason statusReason, s.business_type businessType, s.district, s.area, s.is_open isOpen, s.is_featured isFeatured, s.is_business_verified isBusinessVerified, s.follower_count followers, s.rating_avg ratingAvg, s.rating_count ratingCount, s.created_at createdAt, s.approved_at approvedAt, u.id ownerId, u.full_name ownerName, u.email ownerEmail, u.status ownerStatus FROM seller_stores s JOIN users u ON u.id = s.owner_id WHERE s.id = ?", storeId),
+    c.var.db.stmt("SELECT s.id, s.name, s.slug, s.description, s.status, s.status_reason statusReason, s.business_type businessType, s.business_address businessAddress, s.business_phone businessPhone, s.business_email businessEmail, s.support_phone supportPhone, s.support_email supportEmail, s.show_support_contact showSupportContact, s.announcement, s.closed_message closedMessage, s.return_policy returnPolicy, s.return_window_days returnWindowDays, s.shipping_policy shippingPolicy, s.handling_days handlingDays, s.district, s.area, s.is_open isOpen, s.is_featured isFeatured, s.is_business_verified isBusinessVerified, s.follower_count followers, s.rating_avg ratingAvg, s.rating_count ratingCount, s.created_at createdAt, s.approved_at approvedAt, u.id ownerId, u.full_name ownerName, u.email ownerEmail, u.status ownerStatus FROM seller_stores s JOIN users u ON u.id = s.owner_id WHERE s.id = ?", storeId),
     c.var.db.stmt("SELECT score, tier, breakdown, override_points, override_reason FROM seller_rankings WHERE store_id = ?", storeId),
     c.var.db.stmt("SELECT v.id, v.kind, v.points, v.note, v.created_at createdAt, v.revoked_at revokedAt, u.full_name createdBy FROM seller_violations v LEFT JOIN users u ON u.id = v.created_by WHERE v.store_id = ? ORDER BY v.created_at DESC", storeId),
     c.var.db.stmt("SELECT COUNT(*) total, COALESCE(SUM(status = 'delivered'), 0) delivered, COALESCE(SUM(status = 'cancelled' AND fault = 'seller'), 0) sellerCancelled, COALESCE(SUM(CASE WHEN status = 'delivered' THEN total_minor END), 0) revenue FROM orders WHERE store_id = ?", storeId),
@@ -98,6 +99,59 @@ people.get("/stores/:id", async (c) => {
   if (!rows[0]) throw notFound("Store");
   const r = ranks[0];
   return c.json({ ...rows[0], violations, orders: orders[0], events, ranking: r ? { score: r.score, tier: r.tier, breakdown: JSON.parse(r.breakdown) as unknown, overridePoints: r.override_points, overrideReason: r.override_reason } : null });
+});
+/**
+ * An administrator editing a store's public profile on the seller's behalf. The fields and limits
+ * mirror the seller's own store settings (PATCH /seller/store) plus the name and address, which
+ * sellers cannot change themselves. The owner and the store's web address never change here, and
+ * every save that actually changes something is written to the audit log with the fields named.
+ */
+people.put("/stores/:id/profile", async (c) => {
+  const admin = requirePermission(c, "sellers.manage");
+  const storeId = c.req.param("id");
+  const { policy } = await getSettings(c.var.db);
+  const body = await readBody(c, z.object({
+    name: text("Store name", 2, 80),
+    district: z.string({ error: "Choose a district." }).refine(isDistrict, "Choose a district from the list."),
+    area: optionalText(60),
+    businessAddress: optionalText(300), businessPhone: optionalPhone, businessEmail: optionalEmail,
+    supportPhone: optionalPhone, supportEmail: optionalEmail, showSupportContact: z.boolean(),
+    description: text("Description", 20, 1500), announcement: optionalText(280), isOpen: z.boolean(), closedMessage: optionalText(200),
+    returnPolicy: optionalText(3000), shippingPolicy: optionalText(3000),
+    returnWindowDays: z.number().int().min(0).max(policy.maxReturnDays, `The marketplace allows at most ${policy.maxReturnDays} days.`), handlingDays: z.number().int().min(0).max(30),
+  }));
+  if (body.area && !isArea(body.district, body.area)) throw badRequest("Choose an area from the district list.");
+  const current = await c.var.db.one<Record<string, unknown>>(
+    "SELECT name, district, area, business_address, business_phone, business_email, support_phone, support_email, show_support_contact, description, announcement, is_open, closed_message, return_policy, shipping_policy, return_window_days, handling_days, status, owner_id FROM seller_stores WHERE id = ?", storeId);
+  if (!current) throw notFound("Store");
+  const next: Record<string, string | number> = {
+    name: body.name, district: body.district, area: body.area,
+    business_address: body.businessAddress, business_phone: body.businessPhone, business_email: body.businessEmail,
+    support_phone: body.supportPhone, support_email: body.supportEmail, show_support_contact: body.showSupportContact ? 1 : 0,
+    description: body.description, announcement: body.announcement, is_open: body.isOpen ? 1 : 0, closed_message: body.closedMessage,
+    return_policy: body.returnPolicy, shipping_policy: body.shippingPolicy, return_window_days: body.returnWindowDays, handling_days: body.handlingDays,
+  };
+  const labels: Record<string, string> = {
+    name: "store name", district: "district", area: "area", business_address: "business address", business_phone: "business phone", business_email: "business email",
+    support_phone: "support phone", support_email: "support email", show_support_contact: "show support contact", description: "description",
+    announcement: "announcement", is_open: "open/closed", closed_message: "closed message", return_policy: "return policy",
+    shipping_policy: "shipping policy", return_window_days: "return period", handling_days: "packing time",
+  };
+  const changed = Object.keys(next).filter((k) => String(current[k] ?? "") !== String(next[k] ?? ""));
+  const now = Date.now();
+  await c.var.db.run(
+    `UPDATE seller_stores SET ${Object.keys(next).map((k) => `${k} = ?`).join(", ")}, updated_at = ? WHERE id = ?`,
+    ...Object.values(next), now, storeId);
+  if (changed.length) {
+    const summary = changed.map((k) => labels[k] ?? k).join(", ");
+    await c.var.db.batch([
+      auditStmt(c, "store.profile_updated", "store", storeId, `${current.name as string}: ${summary}`, { fields: changed }),
+      c.var.db.stmt("INSERT INTO verification_events (id, store_id, actor_id, event, from_status, to_status, note, created_at) VALUES (?,?,?,?,?,?,?,?)",
+        newId("vev"), storeId, admin.id, "Store details edited by an administrator", current.status as string, current.status as string, summary, now),
+      notifyStmt(c.var.db, current.owner_id as string, "seller", { kind: "store_profile", title: "Your store details were updated", body: "An administrator updated your public store profile. Open Store page in the seller centre to review the changes.", link: "/seller/store" }),
+    ]);
+  }
+  return c.json({ ok: true, changed });
 });
 people.post("/stores/:id/flags", async (c) => {
   requirePermission(c, "sellers.manage");

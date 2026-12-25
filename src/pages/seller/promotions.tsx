@@ -12,6 +12,7 @@ type Done = () => Promise<void>;
 
 interface Promotion {
   id: string; title: string; subtitle: string; ctaLabel: string;
+  showTitle: boolean; showSubtitle: boolean; showCta: boolean;
   destinationType: "store" | "product"; destinationId: string;
   imageAssetId: string | null; image: string | null;
   isActive: boolean; status: string; startsAt: number | null; endsAt: number | null;
@@ -24,14 +25,17 @@ function PromotionDialog({ p, onClose, done }: { p: Promotion | null; onClose: (
   const products = useApi<Page<SellerProduct>>(type === "product" ? `/seller/products${query({ status: "published", pageSize: 50 })}` : null);
   const form = useForm({
     title: p?.title ?? "", subtitle: p?.subtitle ?? "", ctaLabel: p?.ctaLabel ?? "",
+    showTitle: p ? p.showTitle : true, showSubtitle: p ? p.showSubtitle : false, showCta: p ? p.showCta : false,
     destinationId: p?.destinationType === "product" ? p.destinationId : "",
     isActive: p ? p.isActive : true, startsAt: msToDay(p?.startsAt), endsAt: msToDay(p?.endsAt),
   });
+  const v = form.values;
   return (
     <Dialog open onClose={onClose} title={p ? "Edit promotion" : "New promotion"} wide>
       <form className="space-y-4" onSubmit={form.submit(async (v) => {
         const body = {
-          title: v.title, subtitle: v.subtitle, ctaLabel: v.ctaLabel, destinationType: type,
+          title: v.title, subtitle: v.subtitle, ctaLabel: v.ctaLabel,
+          showTitle: v.showTitle, showSubtitle: v.showSubtitle, showCta: v.showCta, destinationType: type,
           destinationId: type === "product" ? v.destinationId : "", imageAssetId: image?.id ?? null,
           isActive: v.isActive, startsAt: dayToMs(v.startsAt), endsAt: dayToMs(v.endsAt, true),
         };
@@ -40,7 +44,13 @@ function PromotionDialog({ p, onClose, done }: { p: Promotion | null; onClose: (
         onClose();
       })}>
         <FormError message={form.message} />
-        <Input label="Title" {...form.text("title")} />
+        <p className="text-sm text-muted">Each element appears on the homepage only while its switch is on. Turn all three off for an image-only banner with nothing over the photo.</p>
+        <div className="grid gap-x-6 gap-y-2 sm:grid-cols-3">
+          <Switch label="Show title" checked={v.showTitle} onChange={(x) => form.set("showTitle", x)} />
+          <Switch label="Show text" checked={v.showSubtitle} onChange={(x) => form.set("showSubtitle", x)} />
+          <Switch label="Show button" checked={v.showCta} onChange={(x) => form.set("showCta", x)} />
+        </div>
+        <Input label="Title" optional={!v.showTitle} {...form.text("title")} />
         <Textarea label="Text" optional rows={2} {...form.text("subtitle")} />
         <div className="grid gap-4 sm:grid-cols-2">
           <Input label="Button" optional placeholder="Shop now" {...form.text("ctaLabel")} />
@@ -83,7 +93,7 @@ export function Promotions() {
           <li key={p.id} className="flex flex-wrap items-center gap-4 p-4">
             {p.image && <Photo src={p.image} alt="" className="h-14 w-28 rounded-ctl border" />}
             <div className="min-w-0 flex-1 basis-48">
-              <p className="font-medium">{p.title}</p>
+              <p className="font-medium">{p.title || p.subtitle || "Image-only banner"}</p>
               <p className="truncate text-sm text-muted">{p.destinationType === "store" ? "Store page" : "Product"}{p.link ? ` · ${p.link}` : ""}</p>
             </div>
             <Badge tone={tone}>{label}</Badge>

@@ -5,7 +5,7 @@ import { newId, randomCode } from "../../lib/crypto";
 import { likeTerm, paged, readPage } from "../../lib/db";
 import { background } from "../../lib/email";
 import { badRequest, conflict, isConstraintError, notFound } from "../../lib/errors";
-import { assertOwnAssets, mediaUrl } from "../../lib/media";
+import { assertOwnAssets, deleteUnusedAssets, mediaUrl } from "../../lib/media";
 import { auditStmt, notifyStmt } from "../../lib/notify";
 import { requirePermission } from "../../lib/session";
 import { id, optionalText, optionalUrl, readBody, text, z } from "../../lib/validate";
@@ -157,6 +157,7 @@ async function saveBrand(c: Ctx, brandId: string | null) {
     if (isConstraintError(err)) throw conflict("A brand with this name already exists.");
     throw err;
   }
+  await deleteUnusedAssets(c, [old?.logo_asset_id]);
   return target;
 }
 catalog.post("/brands", async (c) => c.json({ id: await saveBrand(c, null) }, 201));
@@ -168,9 +169,11 @@ catalog.post("/brands/:id/merge", async (c) => {
   const from = c.req.param("id");
   if (from === intoId || !(await c.var.db.one("SELECT 1 FROM brands WHERE id = ?", intoId))) throw badRequest("Choose another brand to merge into.");
   const affected = await c.var.db.all<{ id: string }>("SELECT id FROM products WHERE brand_id = ?", from);
+  const mergedLogo = (await c.var.db.one<{ logo_asset_id: string | null }>("SELECT logo_asset_id FROM brands WHERE id = ?", from))?.logo_asset_id ?? null;
   await c.var.db.batch([
     c.var.db.stmt("UPDATE products SET brand_id = ? WHERE brand_id = ?", intoId, from), c.var.db.stmt("DELETE FROM brands WHERE id = ?", from), auditStmt(c, "brand.merged", "brand", intoId, `Merged ${from}`),
   ]);
+  await deleteUnusedAssets(c, [mergedLogo]);
   for (let i = 0; i < affected.length; i += 100) await indexProducts(c.var.db, affected.slice(i, i + 100).map((p) => p.id));
   return c.json({ ok: true });
 });

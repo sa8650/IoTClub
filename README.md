@@ -73,7 +73,7 @@ Without a Brevo key, verification codes are printed in the terminal. The demo da
 | `src` | React client: shop, account, seller centre, admin |
 | `server` | API: `routes` per area, `services` for shared rules, `lib` for security and storage |
 | `shared` | Types, statuses, districts and default settings used by both |
-| `migrations` | Database schema; `0006` adds the cash-on-delivery advance on orders |
+| `migrations` | Database schema; `0007` adds banner overlay switches and the extra sensor subcategories |
 | `tests` | API tests and their harness |
 | `seeds`, `scripts` | Demo data and check scripts |
 

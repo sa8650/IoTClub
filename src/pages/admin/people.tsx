@@ -2,8 +2,8 @@ import { BadgeCheck, EyeOff, Lock, Store, Users } from "lucide-react";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { STORE_STATUS_LABEL, type OrderStatus, type StoreStatus, type TicketStatus } from "../../../shared/domain";
-import { ScoreBreakdown, Status, StoreLogo, TIER_LABEL } from "../../components/bits";
-import { Badge, Button, buttonClass, Crumbs, Dialog, Empty, Facts, FormError, Input, LinkButton, Load, Note, PageHead, Pager, Panel, Pick, Prose, SearchBox, Stars, Stats, Switch, Table, Tabs, Textarea, useAction, useAsk, useFilters, useForm, useToast } from "../../components/ui";
+import { areaOptions, districtOptions, ScoreBreakdown, Status, StoreLogo, TIER_LABEL } from "../../components/bits";
+import { Badge, Button, buttonClass, Crumbs, Dialog, Empty, Facts, FormError, Input, LinkButton, Load, Note, PageHead, Pager, Panel, Pick, Prose, SearchBox, Stars, Stats, Switch, Table, Tabs, Textarea, Tick, useAction, useAsk, useFilters, useForm, useToast } from "../../components/ui";
 import { api, query } from "../../lib/api";
 import { ago, count, date, dateTime, money } from "../../lib/format";
 import { useApi, useTitle } from "../../lib/hooks";
@@ -81,12 +81,64 @@ export function Stores() {
 }
 interface StoreView extends Omit<StoreRow, "orders" | "products" | "score" | "tier" | "logo"> {
   description: string; statusReason: string; businessType: keyof typeof BUSINESS_TYPES; area: string; ownerStatus: string;
+  businessAddress: string; businessPhone: string; businessEmail: string; supportPhone: string; supportEmail: string; showSupportContact: number;
+  announcement: string; closedMessage: string; returnPolicy: string; returnWindowDays: number; shippingPolicy: string; handlingDays: number;
   violations: { id: string; kind: string; points: number; note: string; createdAt: number; revokedAt: number | null; createdBy: string | null }[]; orders: { total: number; delivered: number; sellerCancelled: number; revenue: number };
   events: { event: string; note: string; createdAt: number; actor: string | null }[]; ranking: { score: number; tier: string; breakdown: Breakdown; overridePoints: number | null; overrideReason: string } | null;
 }
 function ViolationDialog({ id, onClose, done }: { id: string; onClose: () => void; done: () => Promise<void> }) {
   const form = useForm({ kind: "", points: "5", note: "" });
   return <Dialog open onClose={onClose} title="Record a violation"><form className="space-y-4" onSubmit={form.submit(async (v) => { await api.post(`/admin/stores/${id}/violations`, { ...v, points: Number(v.points) || 0 }); await done(); onClose(); })}><FormError message={form.message} /><Input label="What was broken" list="violation-kinds" placeholder="Counterfeit item" {...form.text("kind")} /><datalist id="violation-kinds">{["Counterfeit item", "Misleading listing", "Prohibited item", "Abusive messages", "Order fraud", "Asked customer to pay outside the platform"].map((k) => <option key={k} value={k} />)}</datalist><Input label="Points taken from the score" inputMode="numeric" hint="1 to 20." {...form.text("points")} /><Textarea label="Details" hint="The seller sees this." {...form.text("note")} /><div className="flex justify-end gap-2"><Button tone="quiet" onClick={onClose}>Cancel</Button><Button type="submit" tone="danger" busy={form.busy}>Record violation</Button></div></form></Dialog>;
+}
+/** The seller's own store-page fields, edited here by an administrator. The save is audited server-side. */
+function StoreProfileForm({ s, done }: { s: StoreView; done: () => Promise<void> }) {
+  const toast = useToast();
+  const form = useForm({
+    name: s.name || "", district: s.district || "", area: s.area || "",
+    businessAddress: s.businessAddress || "", businessPhone: s.businessPhone || "", businessEmail: s.businessEmail || "",
+    supportPhone: s.supportPhone || "", supportEmail: s.supportEmail || "", showSupportContact: Boolean(s.showSupportContact),
+    description: s.description || "", announcement: s.announcement || "", isOpen: Boolean(s.isOpen), closedMessage: s.closedMessage || "",
+    returnPolicy: s.returnPolicy || "", shippingPolicy: s.shippingPolicy || "",
+    returnWindowDays: String(s.returnWindowDays), handlingDays: String(s.handlingDays),
+  });
+  const v = form.values;
+  const whole = (value: string, label: string): number => { if (!/^\d+$/.test(value.trim())) throw new Error(`${label} must be a whole number.`); return Number(value); };
+  return (
+    <form className="space-y-4" onSubmit={form.submit(async (x) => {
+      await api.put(`/admin/stores/${s.id}/profile`, { ...x, returnWindowDays: whole(x.returnWindowDays, "The return period"), handlingDays: whole(x.handlingDays, "Packing time") });
+      toast("Store details saved", "good");
+      await done();
+    })}>
+      <FormError message={form.message} />
+      <Note tone="warn" title="Administrator edit">You are changing this seller's public store profile. The store owner and its web address stay the same, and this change is recorded in the audit log.</Note>
+      <Input label="Store name" {...form.text("name")} />
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Pick label="District" placeholder="Choose a district" options={districtOptions} value={v.district} onChange={(e) => { form.set("district", e.target.value); form.set("area", ""); }} />
+        <Pick label="City or upazila" placeholder={v.district ? "Choose an area" : "Choose a district first"} options={areaOptions(v.district)} {...form.text("area")} />
+      </div>
+      <Input label="Business address" optional {...form.text("businessAddress")} />
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Input label="Business phone" optional type="tel" {...form.text("businessPhone")} />
+        <Input label="Business email" optional type="email" {...form.text("businessEmail")} />
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Input label="Support phone" optional type="tel" {...form.text("supportPhone")} />
+        <Input label="Support email" optional type="email" {...form.text("supportEmail")} />
+      </div>
+      <Tick checked={v.showSupportContact} onChange={(e) => form.set("showSupportContact", e.target.checked)}>Show the support contact on the store page</Tick>
+      <Textarea label="About the store" {...form.text("description")} />
+      <Input label="Announcement" optional {...form.text("announcement")} />
+      <Switch label={v.isOpen ? "The store is open" : "The store is closed"} checked={v.isOpen} onChange={(x) => form.set("isOpen", x)} />
+      {!v.isOpen && <Input label="Message to customers" optional placeholder="Back on Sunday" {...form.text("closedMessage")} />}
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Input label="Return period" suffix="days" inputMode="numeric" {...form.text("returnWindowDays")} />
+        <Input label="Packing time" suffix="days" inputMode="numeric" {...form.text("handlingDays")} />
+      </div>
+      <Textarea label="Return rules" optional {...form.text("returnPolicy")} />
+      <Textarea label="Delivery information" optional {...form.text("shippingPolicy")} />
+      <Button type="submit" tone="primary" busy={form.busy}>Save store details</Button>
+    </form>
+  );
 }
 export function StoreDetail() {
   const { id = "" } = useParams();
@@ -114,6 +166,7 @@ export function StoreDetail() {
             <div className="min-w-0 space-y-6">
               <Stats items={[{ label: "Orders", value: s.orders.total }, { label: "Delivered", value: s.orders.delivered }, { label: "Cancelled by seller", value: s.orders.sellerCancelled, alert: s.orders.sellerCancelled > 0 }, { label: "Delivered sales", value: money(s.orders.revenue) }]} />
               <Panel title="Details"><Facts items={[["Owner", <Link key="o" to={`/admin/customers/${s.ownerId}`} className="underline">{s.ownerName}</Link>], ["Email", s.ownerEmail], ["Type", BUSINESS_TYPES[s.businessType]], ["Location", [s.area, s.district].filter(Boolean).join(", ")], ["Approved", date(s.approvedAt)], ["Followers", String(s.followers)], ["Rating", s.ratingCount ? <Stars key="r" value={s.ratingAvg} count={s.ratingCount} /> : "No reviews"], ["Orders open", s.isOpen ? "Yes" : "Closed by the seller"]]} />{s.description && <div className="mt-4 border-t pt-4"><Prose text={s.description} /></div>}</Panel>
+              {manage && <Panel title="Store profile"><StoreProfileForm s={s} done={data.reload} /></Panel>}
               <Panel title="Violations" action={manage && s.status !== "draft" && <Button size="sm" onClick={() => setAdding(true)}>Record violation</Button>}>{s.violations.length ? <ul className="divide-y">{s.violations.map((v) => <li key={v.id} className="flex flex-wrap items-start gap-3 py-3 first:pt-0 last:pb-0"><div className={v.revokedAt ? "min-w-0 flex-1 text-muted line-through" : "min-w-0 flex-1"}><p className="font-medium">{v.kind}, {count(v.points, "point")}</p><p>{v.note}</p><p className="text-sm text-muted">{date(v.createdAt)}{v.createdBy && ` by ${v.createdBy}`}</p></div>{v.revokedAt ? <Badge>Withdrawn</Badge> : manage && <Button size="sm" disabled={busy} onClick={async () => { if ((await ask({ title: "Withdraw this violation?", body: "The points go back to the store.", confirm: "Withdraw" })) !== null) { await run(() => api.delete(`/admin/stores/${id}/violations/${v.id}`)); await data.reload(); } }}>Withdraw</Button>}</li>)}</ul> : <p className="text-muted">None.</p>}</Panel>
             </div>
             <div className="min-w-0 space-y-6">

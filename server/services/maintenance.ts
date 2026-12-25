@@ -1,6 +1,7 @@
 import type { Ctx } from "../env";
 import { newId } from "../lib/crypto";
 import { background } from "../lib/email";
+import { sweepUnusedAssets } from "../lib/media";
 import { getSettings } from "../lib/settings";
 import { recomputeProducts, recomputeSellers } from "./ranking";
 
@@ -12,13 +13,17 @@ let nextCheck = 0;
 export async function purgeIdentity(c: Ctx, storeId: string, reason: string, actorId: string | null): Promise<void> {
   const { db } = c.var;
   const docs = await db.all<{ object_key: string }>("SELECT object_key FROM verification_documents WHERE store_id = ?", storeId);
-  if (docs.length) await c.env.STORAGE.delete(docs.map((d) => d.object_key));
   const now = Date.now();
   await db.batch([
     db.stmt("DELETE FROM verification_documents WHERE store_id = ?", storeId),
     db.stmt("UPDATE seller_verifications SET legal_name_enc = NULL, date_of_birth_enc = NULL, contact_phone_enc = NULL, contact_email_enc = NULL, present_address_enc = NULL, permanent_address_enc = NULL, nid_number_enc = NULL, extra_info_enc = NULL, nid_last4 = NULL, purge_after = NULL, purged_at = ?, updated_at = ? WHERE store_id = ?", now, now, storeId),
     db.stmt("INSERT INTO verification_events (id, store_id, actor_id, event, note, created_at) VALUES (?,?,?,?,?,?)", newId("vev"), storeId, actorId, "Identity data deleted", reason, now),
   ]);
+  // Files go only after the rows that referenced them are gone.
+  if (docs.length) {
+    try { await c.env.STORAGE.delete(docs.map((d) => d.object_key)); }
+    catch (err) { console.error("Could not delete purged identity documents", storeId, err); }
+  }
 }
 
 export async function runMaintenance(c: Ctx): Promise<string> {
@@ -27,6 +32,7 @@ export async function runMaintenance(c: Ctx): Promise<string> {
   const { policy } = await getSettings(db);
   const due = await db.all<{ store_id: string }>("SELECT store_id FROM seller_verifications WHERE purge_after IS NOT NULL AND purge_after <= ? LIMIT 10", now);
   for (const d of due) await purgeIdentity(c, d.store_id, "Retention period ended", null);
+  const swept = await sweepUnusedAssets(c, now - 7 * DAY);
 
   const stores = await db.all<{ id: string }>("SELECT s.id FROM seller_stores s LEFT JOIN seller_rankings r ON r.store_id = s.id WHERE s.status = 'approved' AND COALESCE(r.computed_at, 0) < ? ORDER BY COALESCE(r.computed_at, 0) LIMIT 50", now - DAY / 2);
   await recomputeSellers(db, stores.map((s) => s.id), "Scheduled refresh");
@@ -42,7 +48,7 @@ export async function runMaintenance(c: Ctx): Promise<string> {
     db.stmt("DELETE FROM email_log WHERE created_at < ?", now - 90 * DAY),
     db.stmt("DELETE FROM users WHERE email_verified_at IS NULL AND created_at < ? AND NOT EXISTS (SELECT 1 FROM email_otps o WHERE o.user_id = users.id)", now - 7 * DAY),
   ]);
-  return `${stores.length} sellers and ${products.length} products rescored, ${due.length} identity records deleted, ${cleaned.reduce((n, r) => n + r.meta.changes, 0)} expired rows removed`;
+  return `${stores.length} sellers and ${products.length} products rescored, ${due.length} identity records deleted, ${swept} unused images removed, ${cleaned.reduce((n, r) => n + r.meta.changes, 0)} expired rows removed`;
 }
 
 /** Runs under a lease so only one request does the work. */

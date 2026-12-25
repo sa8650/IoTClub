@@ -46,13 +46,17 @@ Three pages under **Admin, Website** change the public site without a deployment
 
 - **Pages** edits the title and body of Help, Shipping, Returns, Contact, Company, About, Sell with us, Terms and Privacy. Write a draft, preview it, then publish. Until the first publish, visitors see the built-in copy. `{{siteName}}`, `{{returnDays}}` and the retention periods fill themselves in from Settings. The URLs and footer links never change.
 - **Site notices** runs the scrolling bar above the header and the popup dialog: promotion or warning, title, message, image, destination link, and whether a visitor sees the popup once per session or once per period. Both switch off from the same page.
-- **Homepage** still edits the banner sliders on the shop front.
+- **Homepage** still edits the banner sliders on the shop front. A banner's photo is shown on its own unless the seller (or admin) leaves the title, text or button switch on; switched-on text sits on a small translucent panel, so the photo is never dimmed under a full-width gradient.
 
 ## Identity data
 
 Names, NID numbers, addresses and documents are encrypted before they are stored. They are deleted 90 days after a rejection and 365 days after a store closes. Change both in Admin, Settings, Periods.
 
 Whether a new seller must send identity details at all - name and date of birth, NID number, front and back photos, selfie, trade licence, supporting documents - is chosen in **Admin, Settings, New store identity checks**. Each document can be made mandatory on its own. Switching a check off never deletes what a seller already sent, and the documents stay in the private, encrypted store either way.
+
+Admins with the seller-management permission can correct a store's public profile from **Admin, Stores**: the panel is labelled as an administrator edit, the store keeps its owner and web address, and every change is written to the audit log with the fields named. The seller is notified.
+
+Replaced or deleted images (product photos, logos, covers, banners, brand logos) are removed from the bucket once nothing references them any more — the photo on a past order is never removed — and the scheduled maintenance sweep clears uploads that were never attached to anything, once they are a week old.
 
 The key comes from `SESSION_SECRET`. Never change that secret: identity data would stay closed until the old value is back.
 
