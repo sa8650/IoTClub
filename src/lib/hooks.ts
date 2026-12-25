@@ -42,5 +42,19 @@ export function useStored(key: string, initial = ""): [string, (v: string) => vo
 }
 
 const RECENT = "iotclub:recent";
+/** Copies text to the clipboard, with the older textarea method as a fallback. */
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(text); return true; }
+  } catch { /* fall through to the textarea method */ }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta); ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove(); return ok;
+  } catch { return false; }
+}
+
 export const recentProducts = (): string[] => { try { return (localStorage.getItem(RECENT) ?? "").split(",").filter(Boolean); } catch { return []; } };
 export const rememberProduct = (id: string): void => { try { localStorage.setItem(RECENT, [id, ...recentProducts().filter((x) => x !== id)].slice(0, 16).join(",")); } catch { /* storage can be blocked */ } };

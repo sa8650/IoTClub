@@ -1,4 +1,4 @@
-import { Plus, Ticket, Truck } from "lucide-react";
+import { Link2, Plus, Ticket, Truck } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
 import { PAYMENT_METHOD_LABEL, type PaymentMethod } from "../../../shared/domain";
@@ -7,7 +7,7 @@ import { areaOptions, districtOptions, OneImage } from "../../components/bits";
 import { Badge, Button, Dialog, Empty, FormError, Input, LinkButton, Load, Note, PageHead, Panel, Select, Switch, Table, Tabs, Textarea, Tick, useAction, useAsk, useForm, useToast } from "../../components/ui";
 import { api, query } from "../../lib/api";
 import { count, date, dayToMs, days, fromMinor, money, msToDay, toMinor } from "../../lib/format";
-import { useApi, useDebounced, useTitle } from "../../lib/hooks";
+import { copyText, useApi, useDebounced, useTitle } from "../../lib/hooks";
 import { useSession } from "../../lib/session";
 import type { Page } from "../../lib/types";
 import { DistrictPicker, type SellerProduct } from "./products";
@@ -235,10 +235,17 @@ export function StoreSettings() {
   const [edit, setEdit] = useState<StoreData["collections"][number] | "new" | null>(null);
   const [busy, run] = useAction();
   const ask = useAsk();
+  const toast = useToast();
+  const copyStoreLink = async () => {
+    if (!data.data) return;
+    const url = new URL(`/store/${data.data.slug}`, window.location.origin).href;
+    if (await copyText(url)) toast("Store link copied", "good");
+    else toast("Could not copy the link. Open View store and copy the address instead.", "error");
+  };
   if (data.loading && !data.data) return <Load of={data}>{() => null}</Load>;
   return (
     <div className="max-w-3xl">
-      <PageHead title="Store page" action={data.data && <LinkButton to={`/store/${data.data.slug}`}>View store</LinkButton>}>{data.data && count(data.data.followers, "follower")}</PageHead>
+      <PageHead title="Store page" action={data.data && <div className="flex flex-wrap gap-2"><Button icon={Link2} onClick={() => void copyStoreLink()}>Copy store link</Button><LinkButton to={`/store/${data.data.slug}`}>View store</LinkButton></div>}>{data.data && count(data.data.followers, "follower")}</PageHead>
       <Load of={data}>{(s) => <div className="space-y-8"><StoreForm s={s} done={data.reload} />
         <Panel title="Collections" action={s.collections.length < 12 && <Button size="sm" icon={Plus} onClick={() => setEdit("new")}>New collection</Button>}>{s.collections.length ? <ul className="divide-y">{s.collections.map((c) => <li key={c.id} className="flex items-center gap-3 py-3 first:pt-0 last:pb-0"><span className="flex-1 font-medium">{c.name} <span className="font-normal text-muted">({count(c.items.length, "product")})</span></span><Button size="sm" onClick={() => setEdit(c)}>Edit</Button><Button size="sm" tone="quiet" disabled={busy} onClick={async () => { if ((await ask({ title: `Delete ${c.name}?`, body: "The products stay in your store.", confirm: "Delete", danger: true })) !== null) { await run(() => api.delete(`/seller/collections/${c.id}`)); await data.reload(); } }}>Delete</Button></li>)}</ul> : <p className="text-muted">Group products on your store page, for example starter kits or new arrivals.</p>}</Panel>
         <Note>To change the store name or address, <Link to="/contact?category=account" className="underline">contact support</Link>.</Note></div>}</Load>
