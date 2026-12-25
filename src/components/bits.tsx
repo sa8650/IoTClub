@@ -109,8 +109,8 @@ export function WishButton({ productId, wished, className, withLabel }: { produc
 export function Price({ price, listPrice, discount, large }: { price: number; listPrice: number; discount?: number; large?: boolean }) {
   return (
     <span className="flex flex-wrap items-baseline gap-x-2">
-      <span className={cx("font-semibold", large ? "text-3xl" : "text-[1.05rem]")}>{money(price)}</span>
-      {listPrice > price && <><s className={cx("text-muted", large ? "text-base" : "text-sm")}><span className="sr-only">Regular price </span>{money(listPrice)}</s>{discount ? <span className={cx("font-medium text-copper", large ? "text-base" : "text-sm")}>{discount}% off</span> : null}</>}
+      <span className={cx("font-semibold", large ? "text-2xl" : "text-[1.05rem]")}>{money(price)}</span>
+      {listPrice > price && <><s className={cx("text-muted", large ? "text-sm" : "text-sm")}><span className="sr-only">Regular price </span>{money(listPrice)}</s>{discount ? <span className={cx("font-medium text-copper", large ? "text-sm" : "text-sm")}>{discount}% off</span> : null}</>}
     </span>
   );
 }

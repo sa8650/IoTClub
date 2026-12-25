@@ -1,4 +1,4 @@
-import { Bell, ChevronDown, Heart, House, LayoutGrid, LogOut, MapPin, Menu, MessageSquare, Moon, Package, Search, Settings, ShieldCheck, ShoppingCart, Store, Sun, User, WifiOff, type LucideIcon } from "lucide-react";
+import { Bell, ChevronDown, Heart, House, LayoutGrid, LogOut, MapPin, Menu, MessageSquare, Moon, Package, Search, Settings, ShieldCheck, ShoppingCart, Store, Sun, Truck, User, WifiOff, type LucideIcon } from "lucide-react";
 import { Suspense, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate, useSearchParams } from "react-router";
 import { api, query } from "../lib/api";
@@ -72,9 +72,27 @@ export function HeaderSearch({ autoFocus, onDone }: { autoFocus?: boolean; onDon
   );
 }
 
-export function ThemeButton({ className }: { className?: string }) {
+export function useTheme(): [boolean, () => void] {
   const [dark, setDark] = useState(() => document.documentElement.classList.contains("dark"));
-  return <IconButton className={className} label={dark ? "Use the light theme" : "Use the dark theme"} icon={dark ? Sun : Moon} onClick={() => { const next = !dark; document.documentElement.classList.toggle("dark", next); try { localStorage.setItem("iotclub:theme", next ? "dark" : "light"); } catch { /* storage can be blocked */ } setDark(next); }} />;
+  const toggle = () => { const next = !dark; document.documentElement.classList.toggle("dark", next); try { localStorage.setItem("iotclub:theme", next ? "dark" : "light"); } catch { /* storage can be blocked */ } setDark(next); };
+  return [dark, toggle];
+}
+
+export function ThemeButton({ className }: { className?: string }) {
+  const [dark, toggle] = useTheme();
+  return <IconButton className={className} label={dark ? "Use the light theme" : "Use the dark theme"} icon={dark ? Sun : Moon} onClick={toggle} />;
+}
+
+/** Appearance row used inside the profile menu: the theme switch and Track order live there now. */
+function AppearanceRow({ onDone }: { onDone: () => void }) {
+  const [dark, toggle] = useTheme();
+  const item = "flex min-h-11 w-full items-center gap-3 px-4 text-left hover:bg-sunken";
+  return (
+    <>
+      <button type="button" className={item} aria-pressed={dark} onClick={toggle}>{dark ? <Moon className="size-4.5 text-muted" aria-hidden /> : <Sun className="size-4.5 text-muted" aria-hidden />}Appearance<span className="ml-auto text-sm text-muted">{dark ? "Dark" : "Light"}</span></button>
+      <Link to="/track-order" className={item} onClick={onDone}><Truck className="size-4.5 text-muted" aria-hidden />Track order</Link>
+    </>
+  );
 }
 
 const Count = ({ n }: { n: number }) => (n > 0 ? <span className="absolute top-0.5 right-0.5 min-w-4.5 rounded-full bg-copper px-1 text-center text-[0.68rem] leading-4.5 font-semibold text-surface">{n > 99 ? "99+" : n}</span> : null);
@@ -91,16 +109,27 @@ function AccountMenu() {
     return () => { document.removeEventListener("pointerdown", close); document.removeEventListener("keydown", close); };
   }, []);
   if (!session) return <div className="size-10" />;
-  if (!user) return <Link to={`/login${pathname.startsWith("/login") || pathname === "/" ? "" : `?next=${encodeURIComponent(pathname)}`}`} className={buttonClass("plain", "md", "max-sm:border-transparent max-sm:px-2")}><User className="size-4.5" aria-hidden /><span className="max-sm:sr-only">Sign in</span></Link>;
+  if (!user) return (
+    <div ref={box} className="relative">
+      <button type="button" aria-expanded={open} aria-haspopup="true" onClick={() => setOpen(!open)} className={buttonClass("plain", "md", "max-sm:border-transparent max-sm:px-2")}><User className="size-4.5" aria-hidden /><span className="max-sm:sr-only">Sign in</span><ChevronDown className="size-4 max-sm:hidden" aria-hidden /></button>
+      {open && (
+        <div className="enter box absolute top-full right-0 z-50 mt-1.5 w-64 overflow-hidden py-1.5 shadow-lg">
+          <Link to={`/login${pathname.startsWith("/login") || pathname === "/" ? "" : `?next=${encodeURIComponent(pathname)}`}`} className="flex min-h-11 w-full items-center gap-3 px-4 text-left font-medium hover:bg-sunken"><User className="size-4.5 text-muted" aria-hidden />Sign in</Link>
+          <AppearanceRow onDone={() => setOpen(false)} />
+        </div>
+      )}
+    </div>
+  );
   const links: [string, string, LucideIcon][] = [["/account", "My account", User], ["/account/orders", "Orders", Package], ["/account/wishlist", "Wishlist", Heart], ["/account/messages", "Messages", MessageSquare]];
   const item = "flex min-h-11 w-full items-center gap-3 px-4 text-left hover:bg-sunken";
   return (
     <div ref={box} className="relative">
-      <button type="button" aria-expanded={open} aria-haspopup="true" onClick={() => setOpen(!open)} className={buttonClass("quiet", "md", "max-sm:px-2")}><User className="size-4.5" aria-hidden /><span className="max-w-28 truncate max-md:sr-only">{user.fullName.split(" ")[0]}</span><ChevronDown className="size-4 max-sm:hidden" aria-hidden /></button>
+      <button type="button" aria-expanded={open} aria-haspopup="true" onClick={() => setOpen(!open)} className={buttonClass("quiet", "md", "max-sm:px-2")}><User className="size-4.5" aria-hidden /><span className="max-w-28 truncate max-xl:sr-only">{user.fullName.split(" ")[0]}</span><ChevronDown className="size-4 max-sm:hidden" aria-hidden /></button>
       {open && (
         <div className="enter box absolute top-full right-0 z-50 mt-1.5 w-64 overflow-hidden py-1.5 shadow-lg">
           <p className="truncate px-4 pt-1.5 pb-2.5 text-sm text-muted">{user.email}</p>
           {links.map(([to, label, Icon]) => <Link key={to} to={to} className={item}><Icon className="size-4.5 text-muted" aria-hidden />{label}</Link>)}
+          <AppearanceRow onDone={() => setOpen(false)} />
           <div className="my-1.5 border-t" />
           <Link to="/seller" className={item}><Store className="size-4.5 text-muted" aria-hidden />{user.store ? "Seller centre" : "Sell on this site"}</Link>
           {can("overview.view") || user.permissions?.length ? <Link to="/admin" className={item}><ShieldCheck className="size-4.5 text-muted" aria-hidden />Admin</Link> : null}
@@ -140,31 +169,29 @@ function Header({ onMenu }: { onMenu: () => void }) {
   const { session, user } = useSession();
   const [district, setDistrict] = useDistrict();
   const counts = session?.counts;
-  const link = ({ isActive }: { isActive: boolean }) => cx("flex h-10 items-center border-b-2 whitespace-nowrap", isActive ? "border-brand font-semibold" : "border-transparent text-muted hover:text-ink");
+  const link = ({ isActive }: { isActive: boolean }) => cx("flex h-10 items-center rounded-ctl border-b-2 px-2 whitespace-nowrap", isActive ? "border-brand font-semibold" : "border-transparent text-muted hover:text-ink");
   const { pathname, search } = useLocation();
+  // One row on tablet and desktop: logo, main links, a long flexible search, delivery
+  // district and the account icons. On phones the search drops to its own line below.
+  // Appearance and Track order live in the profile menu; Brands stays in the drawer and footer.
   return (
     <header className="no-print sticky top-0 z-40 border-b bg-surface">
-      <div className="page flex flex-wrap items-center gap-x-2 gap-y-2.5 py-2.5 sm:gap-x-4">
+      <div className="page flex flex-wrap items-center gap-x-2 gap-y-2 py-2 sm:gap-x-3">
         <IconButton label="Browse categories" icon={Menu} onClick={onMenu} className="-ml-2 lg:hidden" />
-        <Link to="/" className="flex items-center gap-2 text-xl font-semibold tracking-tight" aria-label={`${session?.site.siteName ?? "IoTClub"} home`}><Mark className="size-8 text-brand" /><span>{session?.site.siteName ?? "IoTClub"}</span></Link>
-        <div className="order-last w-full md:order-none md:w-auto md:flex-1"><HeaderSearch /></div>
-        <div className="ml-auto flex items-center sm:gap-1">
-          <ThemeButton className="max-sm:hidden" />
-          {user && <Link to="/account/notifications" aria-label={`Notifications${counts?.notifications ? `, ${counts.notifications} unread` : ""}`} className="relative grid size-10 place-items-center rounded-ctl hover:bg-sunken"><Bell className="size-[1.15rem]" aria-hidden /><Count n={counts?.notifications ?? 0} /></Link>}
-          <AccountMenu />
-          <Link to="/cart" aria-label={`Cart, ${counts?.cart ?? 0} items`} className="relative grid size-10 place-items-center rounded-ctl hover:bg-sunken"><ShoppingCart className="size-[1.15rem]" aria-hidden /><Count n={counts?.cart ?? 0} /></Link>
-        </div>
-      </div>
-      <div className="hidden lg:block">
-        <nav aria-label="Main" className="page flex items-center gap-6 text-sm">
-          <button type="button" onClick={onMenu} className="flex h-10 items-center gap-2 font-semibold hover:text-brand"><LayoutGrid className="size-4" aria-hidden />All categories</button>
+        <Link to="/" className="flex shrink-0 items-center gap-2 text-lg font-semibold tracking-tight sm:text-xl" aria-label={`${session?.site.siteName ?? "IoTClub"} home`}><Mark className="size-8 shrink-0 text-brand" /><span>{session?.site.siteName ?? "IoTClub"}</span></Link>
+        <nav aria-label="Main" className="hidden items-center gap-0.5 text-sm lg:flex">
+          <button type="button" onClick={onMenu} className="flex h-10 items-center gap-1.5 rounded-ctl px-2 font-semibold whitespace-nowrap hover:bg-sunken"><LayoutGrid className="size-4 shrink-0" aria-hidden />All categories</button>
           <Link to="/products" aria-current={pathname === "/products" && !search.includes("discounted") ? "page" : undefined} className={link({ isActive: pathname === "/products" && !search.includes("discounted") })}>All products</Link>
           <Link to="/products?discounted=1" className={link({ isActive: pathname === "/products" && search.includes("discounted") })}>Offers</Link>
           <NavLink to="/stores" className={link}>Stores</NavLink>
-          <NavLink to="/brands" className={link}>Brands</NavLink>
-          <NavLink to="/track-order" className={link}>Track order</NavLink>
-          <label className="ml-auto flex items-center gap-1.5 text-muted"><MapPin className="size-4" aria-hidden /><span>Deliver to</span><Pick label="Delivery district" placeholder="Choose district" options={districtOptions} value={district} onChange={(e) => setDistrict(e.target.value)} className="h-8! border-transparent! bg-transparent! pl-1 text-sm font-medium" /></label>
         </nav>
+        <div className="order-last w-full md:order-none md:w-auto md:min-w-0 md:flex-1"><HeaderSearch /></div>
+        <label className="hidden shrink-0 items-center gap-1.5 text-sm text-muted md:flex"><MapPin className="size-4 shrink-0" aria-hidden /><span className="hidden xl:inline">Deliver to</span><Pick label="Delivery district" placeholder="Choose district" options={districtOptions} value={district} onChange={(e) => setDistrict(e.target.value)} className="h-8! w-28! border-transparent! bg-transparent! pl-1 text-sm font-medium xl:w-36!" /></label>
+        <div className="ml-auto flex shrink-0 items-center gap-0.5 sm:gap-1">
+          {user && <Link to="/account/notifications" aria-label={`Notifications${counts?.notifications ? `, ${counts.notifications} unread` : ""}`} className="relative grid size-10 shrink-0 place-items-center rounded-ctl hover:bg-sunken"><Bell className="size-[1.15rem]" aria-hidden /><Count n={counts?.notifications ?? 0} /></Link>}
+          <AccountMenu />
+          <Link to="/cart" aria-label={`Cart, ${counts?.cart ?? 0} items`} className="relative grid size-10 shrink-0 place-items-center rounded-ctl hover:bg-sunken"><ShoppingCart className="size-[1.15rem]" aria-hidden /><Count n={counts?.cart ?? 0} /></Link>
+        </div>
       </div>
     </header>
   );
